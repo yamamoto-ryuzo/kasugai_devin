@@ -63,3 +63,7 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 - Commit `17e880a` (`fix: make RESULTS the sole task source of truth`) exists. Worktree was clean after commit before this audit's RESULTS/handoff bookkeeping.
 - DEV debug EXE PID `26608` remains running with the DEV badge. Default state has no registered repositories, so the app opens to an empty repository list until one is added.
 - Remaining items are explicitly marked `needs_user`: GitHub Docs/Issue owner-repo mapping, real ACP E2E authorization, Task Scheduler registration choice, and installer/signing policy. No external API, live Devin session, or persistent scheduler task was started.
+
+## 2026-12-05 — RESULTS reimport investigation (false alarm closed)
+
+- Suspected bug "reimport does not reflect RESULTS state changes" was disproven: the raw mouse-coordinate click used in verification missed the button due to DPI virtualization. Using the UIA InvokePattern on `import-results` synced correctly: queue showed 6 tasks / 5 needs_user and the toast `RESULTS から 30件を同期しました`, matching the ledger. No app code change was needed.

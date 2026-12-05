@@ -20,6 +20,7 @@
   - ユーザー確認: CLIの `sync-github` によるRESULTS stagingと結果報告は実装済み。GUI stagingの対象owner/repo mappingが未指定で、実APIは未検証。対象mappingの指定待ち。
 
 ## 完了した課題
+- [x] Tauri稼働中にRESULTSの状態変更が再取込projectionへ反映されない(調査の結果: 非再現/検証手順の問題) — 検証: UIAの生マウス座標クリックがDPI仮想化で外れていただけで、アプリ不具合ではない。UIA InvokePatternで「RESULTSを再取込」を実行すると `課題一覧6件 / 判断待ち課題5件 / RESULTS から 30件を同期しました` とRESULTSのneeds_user状態へ正しく一致した。import/upsertロジックは正常 (2026-12-05)
 - [x] 各repoのRESULTS.mdを課題・状態・会話・通知・run履歴・完了の唯一のSSOTに統一 — 検証: PythonとRust/Tauriは起動時にRESULTSを読込み、変更を同じファイルへ書戻す。queue.sqlite3を使わず、process-local DBはRESULTSから再構成する。Python 23件/Rust 8件、Release build、node check、docs link/font検査、pre-commit成功 (2026-12-05)
 - [x] RESULTS SSOT移行後のWebView2 UIAを実行 — 検証: isolated repoのneeds_user課題を読込み、会話と通知を表示、返信をDevin管理JSONへ追記し、再開でready/既読をRESULTSへ保存。アプリ正常終了、registry以外の永続状態/queue.sqlite3なし (2026-12-05)
 - [x] `.devin/RESULTS.md` の完了確認を実施 — 検証: user要求と既存課題を照合し、Rust 8件/Python 23件/release build/pre-commit/UIAを再確認。保留課題は判断理由と次のユーザー入力待ちとして記録 (2026-12-05)

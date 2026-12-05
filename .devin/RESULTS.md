@@ -3,6 +3,19 @@
 最終更新: 2026-12-05 / 更新者: KASUGAI Devin RESULTS SSOT 移行セッション
 
 ## 未完了の課題
+- [ ] [origin:user] [severity:none] [priority:0] Devin セッションの課題を自動で RESULTS に登録し実行中状態を表示する
+  - 詳細: ユーザー要求: Devin 自体が課題解決スキルで動いているなら、すべての課題を RESULTS に登録し、新規課題も登録する。実行中の課題は UI に実行中と表示する。現在実行中が出ていない。
+
+
+  - 状況: running
+  - Devin管理: {"_runs":[{"run_id":"R-2ef3876b4a5b","attempt":1,"status":"running","started_at":"2026-12-05T06:45:09+00:00","finished_at":"","heartbeat_at":"2026-12-05T06:45:09+00:00","session_id":"","pid":null,"log_path":"","prompt_path":"","handoff_path":"","result_path":"","summary":"","error":""}],"_active_run_id":"R-2ef3876b4a5b","id":"results-e1e80517ff6e","attempts":1,"max_attempts":2,"last_error":"","defer_until":""}
+
+- [ ] [origin:verification] [severity:major] [priority:0] rate limit 自動再開の未登録実装途中を復元する
+  - 詳細: 調査中に発見: tests/test_queue.py に rate_limit retry/defer/auto-resume のテストが未コミットで追加されているが、task_queue/rate_limit.py、scheduler/store の対応実装がなくテストが import 時点で失敗する。前セッションの未登録作業と思われるため分離して記録。
+
+  - 状況: ready
+  - Devin管理: {"id":"results-e51d3d753692","attempts":0,"max_attempts":2,"last_error":"","defer_until":""}
+
 - [ ] [origin:user] [severity:none] [priority:-100] Tauri にヘルプ画面を追加し、GitHub Docs と接続して表示する
   - 状況: ready
   - メモ: UIは実装済み。GitHub repo `yamamoto-ryuzo/kasugai_devin` (public) が作成されmappingが確定。ヘルプ画面をこのrepoのdocsへ接続する実装を進められる。旧queue.sqlite3内の曖昧run記録は現在の状態として扱わない。

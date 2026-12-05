@@ -5,6 +5,7 @@ only durable task ledger.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import uuid
@@ -340,6 +341,34 @@ class TaskStore:
             task.metadata["_summary"] = summary
         self._persist_task(task, state=state)
 
+    def schedule_rate_limit_retry(
+        self,
+        task_id: str,
+        *,
+        wait_seconds: int,
+        error: str,
+        buffer_seconds: int = 600,
+    ) -> Task:
+        task = self.get(task_id)
+        if not task:
+            raise KeyError(task_id)
+        if task.state == "running" and self.run_for_task(task_id):
+            raise RuntimeError("cannot schedule a task while its run is active")
+        retry_at = datetime.now(timezone.utc) + timedelta(seconds=max(0, wait_seconds) + buffer_seconds)
+        retry_at_text = retry_at.isoformat(timespec="seconds").replace("+00:00", "Z")
+        task.state = "ready"
+        task.defer_until = retry_at_text
+        task.last_error = error
+        task.metadata["_rate_limit_retry"] = {
+            "wait_seconds": max(0, wait_seconds),
+            "buffer_seconds": buffer_seconds,
+            "scheduled_at": utcnow(),
+            "retry_at": retry_at_text,
+            "error": error[:1000],
+        }
+        self._persist_task(task, state="ready")
+        return task
+
     def dependencies_done(self, task: Task) -> bool:
         for dep in task.depends_on:
             other = self.get(dep)
@@ -361,6 +390,8 @@ class TaskStore:
             now = utcnow()
             task.attempts += 1
             task.state = "running"
+            task.defer_until = ""
+            task.metadata.pop("_rate_limit_retry", None)
             run = {
                 "run_id": run_id, "attempt": task.attempts, "status": "running",
                 "started_at": now, "finished_at": "", "heartbeat_at": now,

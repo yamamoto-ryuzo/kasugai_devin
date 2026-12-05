@@ -15,6 +15,7 @@ from .runner import QueueLock, run_next_once, write_notifications_file
 from .scheduler import eligible_tasks, next_task, queue_summary
 from .store import TaskStore
 from .models import Task, utcnow
+from .rate_limit import extract_wait_seconds
 
 
 def open_store(cfg):
@@ -34,7 +35,7 @@ def task_json(t):
         "execution_mode": t.execution_mode, "attempts": t.attempts,
         "max_attempts": t.max_attempts, "created_at": t.created_at,
         "updated_at": t.updated_at, "source_ref": t.source_ref,
-        "user_note": t.user_note, "last_error": t.last_error,
+        "defer_until": t.defer_until, "user_note": t.user_note, "last_error": t.last_error,
     }
 
 
@@ -247,6 +248,7 @@ def cmd_finish_run(args, cfg):
         if not row:
             raise SystemExit(f"run_id が見つかりません: {args.run_id}")
         task_id = row["task_id"]
+        retry_defer = {}
         store.finish_run(args.run_id, args.status, summary=args.summary or "", error=args.error or "")
         if args.status == "completed":
             store.set_state(task_id, "done", summary=args.summary or "")
@@ -258,12 +260,29 @@ def cmd_finish_run(args, cfg):
         elif args.status in {"failed", "interrupted", "stalled"}:
             task = store.get(task_id)
             message = args.error or args.summary or args.status
-            if task and task.attempts < task.max_attempts and args.retry:
+            retry_wait = args.retry_after_seconds
+            if retry_wait is None:
+                retry_wait = extract_wait_seconds(message)
+            if task and task.attempts < task.max_attempts and retry_wait is not None:
+                scheduled = store.schedule_rate_limit_retry(
+                    task_id,
+                    wait_seconds=retry_wait,
+                    error=message,
+                    buffer_seconds=int(cfg.get("rateLimitBufferSec", 600)),
+                )
+                retry_defer = {
+                    "defer_until": scheduled.defer_until,
+                    "retry_wait_seconds": retry_wait,
+                    "retry_buffer_seconds": int(cfg.get("rateLimitBufferSec", 600)),
+                }
+            elif task and task.attempts < task.max_attempts and args.retry:
                 store.set_state(task_id, "ready", error=message)
             else:
                 store.set_state(task_id, "blocked", error=message)
         write_handoff(store, handoff_path(cfg), reason=f"finish-run:{args.run_id}")
-        print_json({"finished": args.run_id, "task_id": task_id, "status": args.status})
+        result = {"finished": args.run_id, "task_id": task_id, "status": args.status}
+        result.update(retry_defer)
+        print_json(result)
     finally:
         store.close()
 
@@ -459,6 +478,11 @@ def build_parser():
     s.add_argument("--error", default="")
     s.add_argument("--note", default="")
     s.add_argument("--retry", action="store_true", help="失敗時に max_attempts 内なら ready へ戻す")
+    s.add_argument(
+        "--retry-after-seconds", "--provider-wait-seconds",
+        dest="retry_after_seconds", type=int, default=None,
+        help="提供者が指定した待機秒数。rate limit 時はさらに rateLimitBufferSec を加算",
+    )
     s.set_defaults(func=cmd_finish_run)
 
     s = sub.add_parser("heartbeat", help="実行中課題の稼働と引き継ぎMDを更新")

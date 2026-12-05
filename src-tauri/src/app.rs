@@ -17,8 +17,10 @@ use std::{
     time::Duration,
 };
 use tauri::{Manager, RunEvent, State};
+use tauri_plugin_opener::OpenerExt;
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+const MANUAL_URL: &str = "https://yamamoto-ryuzo.github.io/kasugai_devin/";
 
 struct AppState {
     db: Mutex<Connection>,
@@ -1975,6 +1977,13 @@ fn app_mode(state: State<'_, AppState>) -> String {
     state.app_mode.clone()
 }
 
+#[tauri::command]
+fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(MANUAL_URL, None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
 fn stop_managed_children(children: &ManagedChildren) {
     if let Ok(mut children) = children.lock() {
         for child in children.iter_mut() {
@@ -1997,6 +2006,7 @@ fn main() {
     let cleanup = Arc::clone(&managed_children);
     let state_mode = mode.clone();
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
             let db_path = shared_state_dir().join("repositories.json");
             let mut db = init_db(&db_path).map_err(std::io::Error::other)?;
@@ -2033,7 +2043,8 @@ fn main() {
             heartbeat,
             finish_run,
             db_location,
-            app_mode
+            app_mode,
+            open_manual
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Tauri app");

@@ -19,6 +19,10 @@ def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
     running = store.list_tasks(states=["running"])
     needs_user = sorted(store.list_tasks(states=["needs_user"]), key=lambda t: (priority_rank(t), t.priority, t.created_at))
     blocked = store.list_tasks(states=["blocked"])[:10]
+    scheduled_retries = [
+        task for task in store.list_tasks(states=["ready"])
+        if task.defer_until or task.metadata.get("_rate_limit_retry")
+    ]
     completed = []
     for task in store.list_tasks(states=["done"]):
         for run in task.metadata.get("_runs", []):

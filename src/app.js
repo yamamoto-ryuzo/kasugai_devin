@@ -346,6 +346,12 @@ $("notifications").addEventListener("click", async (event) => {
     toast(String(error));
   }
 });
+document.querySelectorAll("[data-open-manual]").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    invoke("open_manual").catch((error) => toast(`マニュアルを開けませんでした: ${error}`));
+  });
+});
 
 loadRepositories("", true).then(async () => {
   await importSelectedRepository();

@@ -14,6 +14,7 @@ from .acp import AcpClient, AcpError
 from .config import handoff_path, notifications_path, state_dir
 from .handoff import write_handoff
 from .models import utcnow
+from .rate_limit import extract_wait_seconds
 from .scheduler import next_task
 from .store import TaskStore
 
@@ -199,6 +200,27 @@ def read_result(run_dir: Path) -> dict[str, Any] | None:
         return {"status": "failed", "summary": f"result.json を解釈できません: {exc}"}
 
 
+def requeue_task_after_failure(store: TaskStore, cfg: dict[str, Any], task, error: str) -> dict[str, Any]:
+    retry_wait = extract_wait_seconds(error)
+    if task.attempts < task.max_attempts and retry_wait is not None:
+        scheduled = store.schedule_rate_limit_retry(
+            task.id,
+            wait_seconds=retry_wait,
+            error=error,
+            buffer_seconds=int(cfg.get("rateLimitBufferSec", 600)),
+        )
+        return {
+            "rate_limited": True,
+            "retry_wait_seconds": retry_wait,
+            "defer_until": scheduled.defer_until,
+        }
+    if task.attempts >= task.max_attempts:
+        store.set_state(task.id, "blocked", error=error)
+    else:
+        store.set_state(task.id, "ready", error=error)
+    return {"rate_limited": False}
+
+
 def run_next_once(store: TaskStore, cfg: dict[str, Any], *, execute: bool = False) -> dict[str, Any]:
     """Run or prepare exactly one task.
 
@@ -298,20 +320,14 @@ def run_next_once(store: TaskStore, cfg: dict[str, Any], *, execute: bool = Fals
             return {"status": "needs_user", "task": task, "question": question}
         error = summary or "result.json が無いか success/needs_user ではありません"
         store.finish_run(run_id, "failed", error=error)
-        if task.attempts >= task.max_attempts:
-            store.set_state(task.id, "blocked", error=error)
-        else:
-            store.set_state(task.id, "ready", error=error)
-        return {"status": "failed", "task": task, "error": error, "response": response}
+        retry = requeue_task_after_failure(store, cfg, task, error)
+        return {"status": "failed", "task": task, "error": error, "response": response, **retry}
     except (TimeoutError, AcpError, OSError) as exc:
         error = str(exc)
         store.finish_run(run_id, "interrupted", error=error)
-        if task.attempts >= task.max_attempts:
-            store.set_state(task.id, "blocked", error=error)
-        else:
-            store.set_state(task.id, "ready", error=error)
+        retry = requeue_task_after_failure(store, cfg, task, error)
         write_handoff(store, handoff_path(cfg), reason=f"interrupted:{task.id}")
-        return {"status": "interrupted", "task": task, "error": error, "handoff": handoff_path(cfg)}
+        return {"status": "interrupted", "task": task, "error": error, "handoff": handoff_path(cfg), **retry}
     finally:
         stop_heartbeat.set()
         client.close()

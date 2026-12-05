@@ -108,7 +108,9 @@ h1 em{color:var(--blue);font-style:normal}
 .help-card p{margin:0;color:var(--muted);font-size:13px}
 .github-docs-card{margin-top:16px;padding:16px;border:1px solid #d5e7ee;border-left:4px solid #b8d9e5;border-radius:7px;background:#fff}
 .github-docs-card h3{margin:0 0 6px;font-size:17px}
-.github-docs-card p:last-child{margin:0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#github-docs-status{margin:0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.docs-link{display:inline-flex;align-items:center;margin-top:12px;padding:8px 12px;border:1px solid #b7d8e4;border-radius:6px;background:#dceef5;color:#1c5f79;font-size:13px;font-weight:800;text-decoration:none}
+.docs-link:hover{background:#cce6f0;color:#174f65}
 .help-footer{margin:14px 0 0;color:var(--muted);font-size:12px}
 .filters{display:flex;gap:9px;margin:16px 0}
 .filters span{padding:5px 10px;border:1px solid var(--line);border-radius:20px;color:var(--muted);font-size:12px}

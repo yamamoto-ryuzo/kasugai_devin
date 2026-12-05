@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -16,8 +17,9 @@ from task_queue.handoff import build_handoff
 from task_queue.github_sync import report_completed_result
 from task_queue.models import Task
 from task_queue.results_io import append_task_to_results, import_results, parse_results_md, results_task_id
+from task_queue.rate_limit import rate_limit_retry_delay_seconds
 from task_queue.runner import permission_handler_factory, run_next_once
-from task_queue.scheduler import eligible_tasks, next_task
+from task_queue.scheduler import eligible_tasks, next_task, rate_limit_resume_candidate
 from task_queue.store import TaskStore
 
 
@@ -211,6 +213,60 @@ class QueueTest(unittest.TestCase):
         self.assertFalse(result["reported"])
         post.assert_not_called()
 
+    def test_rate_limit_wait_is_detected_and_buffered(self):
+        self.assertEqual(
+            rate_limit_retry_delay_seconds("Rate limit reached. Please try again in 45 minutes."),
+            45 * 60 + 600,
+        )
+        self.assertEqual(
+            rate_limit_retry_delay_seconds("429 Too Many Requests\nRetry-After: 120"),
+            120 + 600,
+        )
+        self.assertEqual(
+            rate_limit_retry_delay_seconds("利用上限に達しました。30分後に再試行してください"),
+            30 * 60 + 600,
+        )
+        self.assertIsNone(rate_limit_retry_delay_seconds("Rate limit reached. Try again later."))
+        self.assertIsNone(rate_limit_retry_delay_seconds(" ordinary failure in 5 minutes "))
+
+    def test_rate_limit_retry_is_hidden_until_due_and_marked_for_auto_resume(self):
+        task = self.add("rate-limited")
+        self.store.schedule_rate_limit_retry(task.id, wait_seconds=60, error="Rate limit; try again in 60 seconds")
+
+        scheduled = self.store.get(task.id)
+        self.assertEqual(scheduled.state, "ready")
+        self.assertTrue(scheduled.defer_until.endswith("Z"))
+        self.assertGreater(datetime.fromisoformat(scheduled.defer_until.replace("Z", "+00:00")), datetime.now().astimezone())
+        self.assertEqual(scheduled.metadata["_rate_limit_retry"]["wait_seconds"], 60)
+        self.assertEqual(next_task(self.store), None)
+        self.assertIsNone(rate_limit_resume_candidate(self.store))
+
+        scheduled.defer_until = "2000-01-01T00:00:00Z"
+        self.store.upsert_task(scheduled)
+        self.assertEqual(next_task(self.store).id, task.id)
+        self.assertEqual(rate_limit_resume_candidate(self.store).id, task.id)
+
+    def test_rate_limit_retry_round_trips_through_results(self):
+        task = self.add("rate-limit-results")
+        self.store.schedule_rate_limit_retry(task.id, wait_seconds=60, error="Rate limit; try again in 60 seconds")
+        results = (Path(task.repo) / ".devin" / "RESULTS.md").read_text(encoding="utf-8")
+        self.assertIn('"defer_until"', results)
+        self.assertIn('"_rate_limit_retry"', results)
+
+        parsed = parse_results_md(Path(task.repo) / ".devin" / "RESULTS.md", task.repo)[0]
+        self.assertEqual(parsed.defer_until, self.store.get(task.id).defer_until)
+        self.assertEqual(parsed.metadata["_rate_limit_retry"]["buffer_seconds"], 600)
+
+    def test_rate_limit_resume_candidate_respects_queue_priority(self):
+        self.add("ordinary-first")
+        limited = self.add("rate-limited-second")
+        self.store.schedule_rate_limit_retry(limited.id, wait_seconds=0, error="429 retry after 0 seconds")
+        limited = self.store.get(limited.id)
+        limited.defer_until = "2000-01-01T00:00:00Z"
+        self.store.upsert_task(limited)
+
+        self.assertIsNone(rate_limit_resume_candidate(self.store))
+
     def test_handoff_includes_next_and_user_waiting(self):
         self.add("next-task")
         waiting = self.add("ask-user")
@@ -321,6 +377,40 @@ class QueueTest(unittest.TestCase):
         status = cli("status")
         self.assertEqual(status["summary"]["done"], 1)
         self.assertEqual(status["active_runs"], [])
+
+    def test_cli_finish_run_rate_limit_defers_until_wait_plus_buffer(self):
+        cfg = self.root / "config.json"
+        cfg.write_text(json.dumps({
+            "stateDir": str(self.root),
+            "heartbeatTimeoutSec": 1200,
+        }), encoding="utf-8")
+        repo = self.root / "rate-repo"
+        repo.mkdir()
+
+        def cli(*args):
+            return json.loads(subprocess.check_output(
+                [sys.executable, "-m", "task_queue", "--config", str(cfg), *args],
+                cwd=Path(__file__).resolve().parents[1],
+                text=True,
+                encoding="utf-8",
+            ))
+
+        cli("add", "Rate limited task", "--repo", str(repo), "--description", "retry later")
+        claim = cli("claim-next")
+        finished = cli(
+            "finish-run", claim["run_id"], "--status", "failed", "--retry",
+            "--error", "Rate limit reached. Please try again in 5 minutes.",
+        )
+        self.assertIn("defer_until", finished)
+        self.assertEqual(finished["retry_wait_seconds"], 300)
+
+        status = cli("status")
+        self.assertIsNone(status["next"])
+        results = (repo / ".devin" / "RESULTS.md").read_text(encoding="utf-8")
+        self.assertIn('"_rate_limit_retry"', results)
+        handoff = (self.root / "ORCHESTRATION_STATE.md").read_text(encoding="utf-8")
+        self.assertIn("自動再開待ち", handoff)
+        self.assertIn("Rate limited task", handoff)
 
 
 if __name__ == "__main__":

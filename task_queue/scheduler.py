@@ -35,6 +35,13 @@ def next_task(store: TaskStore) -> Task | None:
     return tasks[0] if tasks else None
 
 
+def rate_limit_resume_candidate(store: TaskStore) -> Task | None:
+    task = next_task(store)
+    if task and task.metadata.get("_rate_limit_retry"):
+        return task
+    return None
+
+
 def queue_summary(store: TaskStore) -> dict[str, int]:
     states = ["inbox", "ready", "running", "needs_user", "blocked", "deferred", "done", "cancelled"]
     return {s: len(store.list_tasks(states=[s])) for s in states}

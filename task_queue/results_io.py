@@ -15,6 +15,10 @@ from .store import TaskStore
 TAG_RE = re.compile(r"\[(origin|severity|mode|priority|urgent|github_repo|github_number):([^\]]+)\]")
 NESTED_RE = re.compile(r"^\s+-\s*([^:：]+)[:：]\s*(.*)$")
 RESULTS_STATES = {"inbox", "ready", "running", "needs_user", "blocked", "deferred", "done", "cancelled"}
+MANAGED_RUNTIME_KEYS = {
+    "_runs", "_notifications", "_messages", "_github_reports", "_active_run_id",
+    "_rate_limit_retry",
+}
 
 
 def _clean_title(title: str) -> tuple[str, dict[str, str]]:
@@ -96,11 +100,11 @@ def append_task_to_results(task: Task, *, state: str | None = None) -> None:
         tags += f" [github_repo:{task.github_repo}] [github_number:{task.github_number}]"
     managed = {
         key: value for key, value in task.metadata.items()
-        if key in {"_runs", "_notifications", "_messages", "_github_reports", "_active_run_id"}
+        if key in MANAGED_RUNTIME_KEYS
     }
     managed.update(
         id=task.id, attempts=task.attempts, max_attempts=task.max_attempts,
-        last_error=task.last_error,
+        last_error=task.last_error, defer_until=task.defer_until,
     )
     entry = [
         f"- [ ] {tags} {task.title}",
@@ -146,11 +150,11 @@ def sync_task_to_results(
     entry = [line for line in entry if not re.match(r"^\s+-\s*Devin管理[:：]", line)]
     managed = {
         key: value for key, value in task.metadata.items()
-        if key in {"_runs", "_notifications", "_messages", "_github_reports", "_active_run_id"}
+        if key in MANAGED_RUNTIME_KEYS
     }
     managed.update(
         id=task.id, attempts=task.attempts, max_attempts=task.max_attempts,
-        last_error=task.last_error,
+        last_error=task.last_error, defer_until=task.defer_until,
     )
     entry.append(
         f"  - Devin管理: {json.dumps(managed, ensure_ascii=False, separators=(',', ':'))}"
@@ -249,6 +253,7 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
             github_repo=github_repo,
             github_number=github_number,
             user_note=str(nested.get("ユーザー確認", "")),
+            defer_until=str(nested.get("再開時刻", managed.get("defer_until", ""))),
             attempts=int(str(nested.get("試行回数", managed.get("attempts", 0))) or 0),
             max_attempts=int(str(nested.get("最大試行回数", managed.get("max_attempts", 2))) or 2),
             last_error=str(nested.get("最終エラー", managed.get("last_error", ""))),
@@ -260,7 +265,7 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
                     key: value for key, value in managed.items()
                     if key in {
                         "_runs", "_notifications", "_messages", "_github_reports",
-                        "_active_run_id", "_summary",
+                        "_active_run_id", "_summary", "_rate_limit_retry",
                     }
                 },
             },

@@ -80,6 +80,9 @@ class DocsTest(unittest.TestCase):
         self.assertIn('aria-controls="panel-needs-user"', html)
         self.assertIn('aria-controls="panel-help"', html)
         self.assertIn('id="github-docs-status"', html)
+        self.assertIn('id="github-docs-link"', html)
+        self.assertIn('href="https://yamamoto-ryuzo.github.io/kasugai_devin/"', html)
+        self.assertIn('data-open-manual', html)
         self.assertIn('id="tab-help"', html)
         self.assertIn('id="overview-state-title"', html)
         self.assertIn('id="overview-open-waiting"', html)
@@ -93,6 +96,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("loadRepositories", js)
         self.assertIn('invoke("import_repository_results"', js)
         self.assertIn('invoke("set_repository_enabled"', js)
+        self.assertIn('invoke("open_manual")', js)
         self.assertIn("判断待ちにする", js)
         self.assertIn("RESULTS記載", js)
         self.assertIn("refreshGeneration", js)
@@ -112,6 +116,13 @@ class DocsTest(unittest.TestCase):
         self.assertIsNotNone(sidebar)
         self.assertIn('id="dev-badge"', sidebar.group(1))
         self.assertIn('id="refresh"', sidebar.group(1))
+
+    def test_manual_link_uses_fixed_backend_opener(self):
+        rust = (ROOT / "src-tauri" / "src" / "app.rs").read_text(encoding="utf-8")
+        self.assertIn('const MANUAL_URL: &str = "https://yamamoto-ryuzo.github.io/kasugai_devin/";', rust)
+        self.assertIn("fn open_manual(app: tauri::AppHandle)", rust)
+        self.assertIn("tauri_plugin_opener::init()", rust)
+        self.assertIn("open_url(MANUAL_URL, None::<&str>)", rust)
 
     def test_left_tabs_use_a_gray_framed_rail(self):
         css = (ROOT / "src" / "app.css").read_text(encoding="utf-8")

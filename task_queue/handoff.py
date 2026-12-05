@@ -19,14 +19,18 @@ def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
     running = store.list_tasks(states=["running"])
     needs_user = sorted(store.list_tasks(states=["needs_user"]), key=lambda t: (priority_rank(t), t.priority, t.created_at))
     blocked = store.list_tasks(states=["blocked"])[:10]
-    completed = store.conn.execute(
-        """
-        SELECT r.run_id, r.finished_at, r.summary, t.id, t.title
-        FROM runs r JOIN tasks t ON t.id=r.task_id
-        WHERE r.status='completed'
-        ORDER BY r.finished_at DESC LIMIT 5
-        """
-    ).fetchall()
+    completed = []
+    for task in store.list_tasks(states=["done"]):
+        for run in task.metadata.get("_runs", []):
+            if run.get("status") == "completed":
+                completed.append({
+                    "id": task.id, "title": task.title,
+                    "run_id": run.get("run_id", ""),
+                    "finished_at": run.get("finished_at", ""),
+                    "summary": run.get("summary", ""),
+                })
+    completed.sort(key=lambda row: row["finished_at"], reverse=True)
+    completed = completed[:5]
     lines = [
         "# KASUGAI Devin オーケストレーション引き継ぎ",
         "",
@@ -34,13 +38,13 @@ def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
         "",
         "このファイルは、メイン AI のコンテキスト超過・セッション停止・手動クリア後に、",
         "新しいメイン AI セッションへオーケストレーション状態を引き継ぐための正本ビューです。",
-        "各 repo の `.devin/RESULTS.md` が課題・状態・完了の正本です。SQLite は横断 scheduler projection と実行履歴です。",
+        "各 repo の `.devin/RESULTS.md` が課題・状態・完了・run履歴の唯一の正本です。scheduler cacheはメモリ内で毎回再構成します。",
         "",
         "## 新しいメイン AI への最初の指示",
         "",
         "1. このファイルと、対象リポジトリの `AGENTS.md` / `.devin/RESULTS.md` / `.devin/RESULTS.archive.md` を読む。",
         "2. 既存スキル `run-next-task` を使い、下記『次に実行すべき課題』の先頭だけを処理する。",
-        "3. RESULTS を先に更新し、CLI で scheduler projection/run を同期する。GitHub 対応課題は完了後 `report-github-result` で結果だけを報告する。",
+        "3. RESULTS を直接更新し、CLIで状態を再読込する。GitHub 対応課題は完了後 `report-github-result` で結果だけを報告する。",
         "4. 人の判断が必要な場合は課題を `needs_user` にし、通知して次の課題へ進める。",
         "5. 長い作業ログはここへ貼らず、ログファイルパスだけを残す。",
         "",

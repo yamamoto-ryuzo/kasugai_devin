@@ -1,4 +1,4 @@
-"""Low-footprint native queue UI; business rules remain in the SQLite core."""
+"""Low-footprint native UI; RESULTS.md is the task ledger and SQLite is transient."""
 from __future__ import annotations
 
 import threading

@@ -5,7 +5,7 @@
   <header class="article-head"><div class="eyebrow">USER GUIDE / 05</div><h1>停止後の再開</h1><p>コンテキストを無理に延命しません。必要な状態だけ MD に残し、新しいメイン AI セッションに引き継ぎます。</p></header>
   <article class="article-body">
     <h2>引き継ぎファイル</h2>
-    <p>既定では `C:\devin\.devin\task-queue\ORCHESTRATION_STATE.md` が横断状態、各 repo の `.devin/RESULTS.md` が課題詳細です。DB は同じ state directory の `queue.sqlite3` です。</p>
+<p>既定では `C:\devin\.devin\task-queue\ORCHESTRATION_STATE.md` が再開手順、各repoの `.devin/RESULTS.md` が課題・状態・run履歴の唯一の正本です。queue.sqlite3 は作成しません。引継ぎMDはRESULTSから生成できる要約です。</p>
     <h2>コンテキストをクリアする前</h2>
     <pre>python -m task_queue heartbeat --run-id R-...
 python -m task_queue handoff --reason "context-refresh"</pre>

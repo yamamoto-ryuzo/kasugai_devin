@@ -59,7 +59,8 @@ def state_dir(cfg: dict[str, Any]) -> Path:
 
 
 def db_path(cfg: dict[str, Any]) -> Path:
-    return state_dir(cfg) / "queue.sqlite3"
+    """Legacy name retained for callers; persistent task storage is a repo registry."""
+    return state_dir(cfg) / "repositories.json"
 
 
 def handoff_path(cfg: dict[str, Any]) -> Path:

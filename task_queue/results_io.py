@@ -1,11 +1,12 @@
-"""Read and update each repository's authoritative RESULTS.md task ledger.
+"""Read and update each repository's sole authoritative RESULTS.md task ledger.
 
-SQLite is only the shared scheduler projection used by the EXE and skills.
+Any SQLite data is process-local and disposable; it is never read across runs.
 """
 from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import json
 import re
 
 from .models import Task
@@ -93,7 +94,19 @@ def append_task_to_results(task: Task, *, state: str | None = None) -> None:
         tags += " [urgent:true]"
     if task.github_repo and task.github_number is not None:
         tags += f" [github_repo:{task.github_repo}] [github_number:{task.github_number}]"
-    entry = [f"- [ ] {tags} {task.title}", f"  - 状況: {state or task.state}"]
+    managed = {
+        key: value for key, value in task.metadata.items()
+        if key in {"_runs", "_notifications", "_messages", "_github_reports", "_active_run_id"}
+    }
+    managed.update(
+        id=task.id, attempts=task.attempts, max_attempts=task.max_attempts,
+        last_error=task.last_error,
+    )
+    entry = [
+        f"- [ ] {tags} {task.title}",
+        f"  - 状況: {state or task.state}",
+        f"  - Devin管理: {json.dumps(managed, ensure_ascii=False, separators=(',', ':'))}",
+    ]
     if task.description.strip():
         entry.extend(f"  - 詳細: {line}" for line in task.description.splitlines())
     heading = lines.index("## 完了した課題")
@@ -130,6 +143,18 @@ def sync_task_to_results(
     if summary.strip():
         entry = [line for line in entry if not re.match(r"^\s+-\s*検証[:：]", line)]
         entry.append(f"  - 検証: {summary.strip()}")
+    entry = [line for line in entry if not re.match(r"^\s+-\s*Devin管理[:：]", line)]
+    managed = {
+        key: value for key, value in task.metadata.items()
+        if key in {"_runs", "_notifications", "_messages", "_github_reports", "_active_run_id"}
+    }
+    managed.update(
+        id=task.id, attempts=task.attempts, max_attempts=task.max_attempts,
+        last_error=task.last_error,
+    )
+    entry.append(
+        f"  - Devin管理: {json.dumps(managed, ensure_ascii=False, separators=(',', ':'))}"
+    )
     lines[start:end] = []
     heading_index = lines.index(heading) if heading in lines else len(lines)
     if heading not in lines:
@@ -186,6 +211,12 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
             priority = 0
         memo = str(nested.get("メモ", nested.get("memo", "")))
         status = str(nested.get("状況", nested.get("status", ""))).strip()
+        try:
+            managed = json.loads(str(nested.get("Devin管理", "{}")))
+            if not isinstance(managed, dict):
+                managed = {}
+        except (ValueError, TypeError):
+            managed = {}
         checkbox_state = str(current.get("checkbox_state", ""))
         source_state = status if status in RESULTS_STATES else ("done" if checkbox_state == "done" else "")
         task_state = source_state or "ready"
@@ -197,7 +228,7 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
         except ValueError:
             github_number = None
         source = f"{path}: {title}"
-        stable = results_task_id(repo, title, github_repo, github_number)
+        stable = str(managed.get("id") or results_task_id(repo, title, github_repo, github_number))
         tasks.append(Task(
             id=stable or f"results-{abs(hash(title)) & 0xffffffff:x}",
             title=title,
@@ -217,9 +248,21 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
             source_ref=source,
             github_repo=github_repo,
             github_number=github_number,
+            user_note=str(nested.get("ユーザー確認", "")),
+            attempts=int(str(nested.get("試行回数", managed.get("attempts", 0))) or 0),
+            max_attempts=int(str(nested.get("最大試行回数", managed.get("max_attempts", 2))) or 2),
+            last_error=str(nested.get("最終エラー", managed.get("last_error", ""))),
             metadata={
                 "urgent": tags.get("urgent", "").lower() == "true",
                 "_results_state": source_state,
+                "_summary": str(nested.get("検証", "")),
+                **{
+                    key: value for key, value in managed.items()
+                    if key in {
+                        "_runs", "_notifications", "_messages", "_github_reports",
+                        "_active_run_id", "_summary",
+                    }
+                },
             },
         ))
         current = None
@@ -252,16 +295,6 @@ def import_results(store: TaskStore, path: str | Path, repo: str) -> list[Task]:
     repo = store.register_repository(repo)
     imported = []
     for task in parse_results_md(path, repo):
-        source_state = str(task.metadata.pop("_results_state", ""))
-        existing = store.get(task.id)
-        if existing and existing.state == "running":
-            continue
-        if existing:
-            task.attempts = existing.attempts
-            task.created_at = existing.created_at
-            task.state = source_state or existing.state
-            task.user_note = existing.user_note
-            task.last_error = existing.last_error
         store.upsert_task(task)
         imported.append(task)
     store.mark_repository_imported(repo)

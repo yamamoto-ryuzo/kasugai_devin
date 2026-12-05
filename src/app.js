@@ -205,8 +205,8 @@ async function refresh() {
   $("overview-state-title").textContent = statusTitle;
   $("overview-state-description").textContent = statusDescription;
   $("overview-open-waiting").hidden = waitingCount === 0;
-  const dbLocation = await invoke("db_location");
-  if (generation === refreshGeneration) $("db-location").textContent = dbLocation;
+  const taskSource = await invoke("db_location");
+  if (generation === refreshGeneration) $("db-location").textContent = taskSource;
 }
 
 $("refresh").addEventListener("click", () => importSelectedRepository().catch((e) => toast(String(e))));

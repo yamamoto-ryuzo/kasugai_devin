@@ -9,7 +9,7 @@ triggers:
 
 `run-next-task` の統合手順を実行候補がなくなるまで逐次繰り返す。並列実行しない。
 
-各 repo の `.devin/RESULTS.md` が課題・完了の正本、SQLite は中央 scheduler projection。Tauri/CLI からの新規登録や状態変更も対象 RESULTS へ反映する。
+各 repo の `.devin/RESULTS.md` が課題・状態・完了・run履歴の唯一の正本。SQLiteは起動中だけの一時projectionで、queue.sqlite3は使用しない。Tauri/CLIからの登録や状態変更も対象RESULTSへ書き戻す。
 
 1. セッション開始時に handoff MD、`watch`、`status` を確認。
 2. 1課題を claim → 独立コンテキストへ依頼 → 実装/検証 → 親側 spot check → `finish-run` の順で処理。

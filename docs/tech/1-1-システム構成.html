@@ -7,17 +7,17 @@
     <h2>責務分離</h2>
     <div class="table-wrap"><table><thead><tr><th>構成要素</th><th>正本/責務</th><th>失敗時</th></tr></thead><tbody>
       <tr><td>Main AI + skills</td><td>実装、検証、完了判定</td><td>handoff から新しい session で復帰</td></tr>
-      <tr><td>Queue / SQLite</td><td>課題、順位、実行試行、通知</td><td>SQLite WAL とバックアップ対象</td></tr>
+<tr><td>課題台帳</td><td>各repoの課題、状態、会話、run/試行、通知、完了記録</td><td>`.devin/RESULTS.md` が唯一のSSOT。SQLiteの永続DBは使わない</td></tr>
       <tr><td>Watchdog</td><td>heartbeat timeout と stale run 検知</td><td>次回起動時に1回復旧可能</td></tr>
       <tr><td>Markdown</td><td>人間の引き継ぎと repo ごとの課題詳細</td><td>手動確認・修復可能</td></tr>
       <tr><td>ACP</td><td>任意の直接 Devin 接続</td><td>無効でも queue と main AI は継続</td></tr>
-      <tr><td>Tauri + WebView2</td><td>タイトル・更新操作を左サイドバーに置き、概要・課題一覧と「確認待ち」グループ内の通知/判断待ち課題を切替え、Rust IPC から queue SQLite / RESULTS / notifications を操作</td><td>localhost HTTP listener を持たず、WebView2 の internal IPC を使う。tablist は矢印キーと Home / End をサポート</td></tr>
-      <tr><td>DEV / 通常の切替</td><td>同一 Windows named mutex、同一 SQLite state</td><td>複数起動不可。DEV 起動時のみ通常版を WM_CLOSE で終了させて mutex を引継ぐ</td></tr>
+<tr><td>Tauri + WebView2</td><td>タイトル・更新操作を左サイドバーに置き、概要・課題一覧と「確認待ち」グループ内の通知/判断待ち課題を切替え、Rust IPC から RESULTS を読書き</td><td>localhost HTTP listener を持たず、WebView2 の internal IPC を使う。tablist は矢印キーと Home / End をサポート</td></tr>
+<tr><td>DEV / 通常の切替</td><td>同一 Windows named mutex、同一RESULTS台帳</td><td>複数起動不可。DEV 起動時のみ通常版を WM_CLOSE で終了させて mutex を引継ぐ</td></tr>
     </tbody></table></div>
     <h2>負荷・実行制限</h2>
     <ul><li>既定同時実行数は1。課題間で重複編集しない。</li><li>ACP は常時起動せず、ユーザーが明示選択した場合のみ使用。</li><li>GitHub Issue の取得も手動同期のみ。</li><li>watchdog は process を強制終了しない。dirty worktree なら自動再実行せず通知。</li><li>最大試行数を超えた課題は blocked にし、無限再試行しない。</li></ul>
     <h2>永続データ</h2>
-    <p>SQLite は状態のみを保持し、大きな会話やログは DB に入れません。引き継ぎ用の `ORCHESTRATION_STATE.md` と、人への質問を集める `USER_NOTIFICATIONS.md` は同じ state directory に生成します。Rust UI と Python CLI は互換 schema を共有し、既定 DB は `C:\devin\.devin\task-queue\queue.sqlite3` です。</p>
+<p>各repoの `.devin/RESULTS.md` が課題状態・会話・run履歴・通知の唯一の正本です。SQLite はプロセス内の一時projectionに限定し、`queue.sqlite3` は作成しません。`ORCHESTRATION_STATE.md` と `USER_NOTIFICATIONS.md` はRESULTSから生成する表示/引継ぎ用ファイルです。`repositories.json` は登録repoと処理許可のアプリ設定のみを保存します。</p>
     <p>設計の Markdown 正本: <a href="../architecture.md">architecture.md</a> / <a href="../handoff-and-watchdog.md">handoff-and-watchdog.md</a></p>
   </article>
 </main></div></body></html>

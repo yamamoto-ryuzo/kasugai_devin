@@ -49,3 +49,9 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 - Verification confirmed 7 Rust tests, 22 Python/docs tests, release build, JavaScript syntax check, and pre-commit security hooks pass. The GitHub result-comment path was tested with mocked `gh` responses; no external GitHub API was called.
 - Post-commit audit found the existing DEV process PID 7432 still running. The updated WebView2 behavior has not been interaction-tested because replacing or stopping the user-requested running app requires explicit approval. This remains a `needs_user` follow-up in `.devin/RESULTS.md`.
 - Existing human decisions (GitHub owner/repo mapping, ambiguous run `R-1796444955291-1`, ACP E2E, Task Scheduler, and NSIS/signing) remain open and were not modified.
+
+## 2026-12-05 — Strict RESULTS SSOT
+
+- Replaced persistent task storage with process-local SQLite projections in Python and Rust/Tauri. Registered repositories are reloaded from `.devin/RESULTS.md`; `repositories.json` stores only repo registration/processing configuration. Existing queue databases were neither read, changed, nor deleted.
+- Persisted task IDs, state, attempts/errors, run metadata, notifications, user replies, and GitHub report markers in each task's `Devin管理:` JSON; all updates write back to that repo's RESULTS. Updated orchestration skills, README, AGENTS, and user/technical docs.
+- Verification: Python/docs 23 tests, Rust 8 tests, release build, JS syntax, docs links/font scan, pre-commit security hooks, and isolated WebView2 UIA (import, history, reply, resume, notification read) passed. UIA process closed normally; its state directory contains only `repositories.json`, with no `queue.sqlite3`. GitHub APIs were not called.

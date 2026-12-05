@@ -125,7 +125,8 @@ class QueueTest(unittest.TestCase):
         )
 
     def test_results_import_tags_and_deduplicates(self):
-        results = self.root / "RESULTS.md"
+        results = self.root / ".devin" / "RESULTS.md"
+        results.parent.mkdir(parents=True)
         results.write_text(
             "# RESULTS\n\n## 未完了の課題\n"
             "- [ ] [origin:verification] [severity:blocker] 描画が止まる\n"
@@ -271,11 +272,25 @@ class QueueTest(unittest.TestCase):
 
         cmd_watch(SimpleNamespace(), cfg)
 
-        self.assertEqual(self.store.get(task.id).state, "ready")
-        run = self.store.conn.execute("SELECT status FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        reopened = TaskStore(self.root / "queue.sqlite3")
+        self.assertEqual(reopened.get(task.id).state, "ready")
+        run = reopened.find_run(run_id)
         self.assertEqual(run["status"], "stalled")
         self.assertTrue(handoff_path(cfg).exists())
-        self.assertEqual(len(self.store.unread_notifications()), 1)
+        self.assertEqual(len(reopened.unread_notifications()), 1)
+
+    def test_task_store_is_rebuilt_from_results_without_queue_database(self):
+        task = self.add("only-in-results")
+        expected_db = self.root / "queue.sqlite3"
+        self.assertFalse(expected_db.exists())
+
+        reopened = TaskStore(expected_db)
+        restored = reopened.get(task.id)
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored.state, "ready")
+        self.assertFalse(expected_db.exists())
+        self.assertIn("only-in-results", (task.repo and (Path(task.repo) / ".devin" / "RESULTS.md").read_text(encoding="utf-8")))
+        reopened.close()
 
     def test_cli_claim_heartbeat_and_finish_round_trip(self):
         cfg = self.root / "config.json"

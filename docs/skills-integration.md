@@ -68,4 +68,4 @@ worker は1課題専任で、別課題を抱き合わせません。実行中に
 - 検証発生課題: repo RESULTS へ記録後に import。origin は `verification`
 - セッション停止: watchdog が stale にし、変更が無ければ ready、worktree dirty なら blocked にして人が差分確認
 
-SQLite は状態を持ち、長い成果説明と実装ログは repo の RESULTS / run ログファイルへ置きます。
+各 repo の `.devin/RESULTS.md` が課題状態・完了・会話・run/試行履歴・通知の唯一の正本です。SQLite は process-local の再構成可能な一時 projection に限定します。長い成果説明と実装ログは repo の RESULTS / run ログファイルへ置き、参照先だけを RESULTS の `Devin管理:` に記録します。

@@ -5,9 +5,9 @@
 ## システムの基本
 
 1. **メイン AI + スキルが主役**: `run-next-task` / `run-all-tasks` が課題を実装・検証する。課題ごとに独立した作業コンテキストを使う。
-2. **補助 EXE は Rust + Tauri v2**: Cargo が Windows EXE をビルドし、WebView2 の画面から SQLite キューを操作する。キューは課題を集約・分類・順序決定し、稼働監視・通知・引き継ぎを支える。
+2. **補助 EXE は Rust + Tauri v2**: Cargo が Windows EXE をビルドし、WebView2 の画面から各 repo の `.devin/RESULTS.md` を操作する。課題データは RESULTS が唯一の正本で、SQLite はプロセス内だけの一時projection。
 3. **ACP は必要時のみ**: 補助 EXE が Devin を常時起動する設計にはしない。人が「直接 ACP で実行」を選んだ時だけ接続する。標準運用はメイン AI のセッションで処理する。
-4. **コンテキスト超過対策**: SQLite のキュー状態から `ORCHESTRATION_STATE.md` を生成する。新セッションはそれを読み、途中課題を再開できる。
+4. **コンテキスト超過対策**: 各 repo の RESULTS から `ORCHESTRATION_STATE.md` を生成する。新セッションはそれと対象 skill を読み、途中課題を再開できる。
 5. **人の判断はキューから一時退避**: 課題を `needs_user` に移し、質問を通知ファイルへ出し、後続課題の処理を続ける。
 
 ## 優先順位
@@ -49,8 +49,8 @@ python -m task_queue finish-run R-... --status completed --summary "実装・検
 
 ## RESULTS.md / GitHub 連携
 
-- 各 repo の `.devin/RESULTS.md` が課題・状態・完了の正本。EXE は複数 repo の RESULTS を集約し、SQLite は横断scheduler projection/実行履歴として使います。
-- `python -m task_queue import-results PATH --repo REPO` で RESULTS を scheduler projection に同期できます。課題追加・状態変更・完了は RESULTS に書き戻されます。
+- 各 repo の `.devin/RESULTS.md` が課題・状態・会話・通知・run履歴・完了の唯一の管理データSSOT。EXE は複数 repo の RESULTS を集約します。
+- `python -m task_queue import-results PATH --repo REPO` は RESULTS を読み直してプロセス内projectionを再構成します。課題追加・状態変更・完了・会話・通知は RESULTS に書き戻され、queue.sqlite3 は作成・参照しません。
 - GitHub Issue は `devin-ready` ラベル付きだけを候補として取り込みます。人の承認なく Issue を勝手に実行しない設計です。
 - Issue ラベル `severity:blocker|critical|major|minor` と `priority:high|low|urgent` を使えます。
 - 完了した GitHub Issue の結果のみを `python -m task_queue report-github-result TASK-ID` でコメントします。Issue close/label変更はしません。
@@ -68,9 +68,9 @@ python -m task_queue watch-loop --interval 60
 
 ## Tauri / WebView2 / ポート
 
-メイン UI は `src-tauri/` の Rust + Tauri v2、画面描画は Windows WebView2 です。タスク操作は Tauri IPC から Rust コマンドを呼び、Python CLI と同じ SQLite (`KASUGAI_DEVIN_STATE_DIR`、既定 `C:\devin\.devin\task-queue`) を使います。Tauri UI はローカル RESULTS import と未読通知の表示/既読化にも対応します。GitHub Issue 同期は既存 Python CLI の明示コマンドを使います。
+メイン UI は `src-tauri/` の Rust + Tauri v2、画面描画は Windows WebView2 です。Tauri IPC から Rust コマンドを呼び、登録した各 repo の RESULTS を読み書きします。SQLite は起動中だけの一時projectionで、`KASUGAI_DEVIN_STATE_DIR` (既定 `C:\devin\.devin\task-queue`) には repo registry / handoff / run logs を保存します。GitHub Issue 同期は既存 Python CLI の明示コマンドを使います。
 
-DEV 起動は `cargo run` または `KASUGAI_DEVIN_MODE=dev` で判定し、タイトル横に赤い `DEV` badge を表示します。DEV / 通常版は同一 Windows named mutex で単一起動です。通常版の起動中に DEV を起動すると通常版を正常終了して DEV が引き継ぎ、DEV 起動中に通常版を起動しても DEV は置き換わりません。Tauri は TCP listener を持たないため、ポートではなく同じ instance identity と SQLite state を共有します。
+DEV 起動は `cargo run` または `KASUGAI_DEVIN_MODE=dev` で判定し、タイトル横に赤い `DEV` badge を表示します。DEV / 通常版は同一 Windows named mutex で単一起動です。通常版の起動中に DEV を起動すると通常版を正常終了して DEV が引き継ぎ、DEV 起動中に通常版を起動しても DEV は置き換わりません。Tauri は TCP listener を持たず、repo RESULTS が両モードで共有されます。
 
 アプリは HTTP サーバーを起動せず、TCP 待受ポートを持ちません。Tauri の内蔵 WebView2 IPC を使うため、終了時に解放するポート自体がありません。将来追加する ACP/補助プロセスは EXE が起動した子だけを終了時に停止します。**ポート番号から無関係な他アプリを強制終了することはしません。**
 
@@ -88,4 +88,4 @@ DEV 起動は `cargo run` または `KASUGAI_DEVIN_MODE=dev` で判定し、タ�
 
 ## 現在の実装範囲
 
-本リポジトリは Rust/Tauri v2/WebView2 EXE、Python CLI・ACP v1 stdio アダプター、共通 SQLite スキーマ、Markdown handoff、stale-run watchdog、Canvas docs 形式の HTML マニュアルを備えます。Tauri はポートを開かず、終了時に管理対象子プロセスの cleanup を実行します。ACP の Tauri UI 接続、実 session E2E、Windows Task Scheduler の自動登録、署名付きインストーラーは未検証/未実装です。標準運用はメイン AI の課題解決スキルです。
+本リポジトリは Rust/Tauri v2/WebView2 EXE、Python CLI・ACP v1 stdio アダプター、RESULTS SSOT、Markdown handoff、stale-run watchdog、Canvas docs 形式の HTML マニュアルを備えます。SQLite task table は永続化せず、Tauri はポートを開かず、終了時に管理対象子プロセスの cleanup を実行します。ACP の Tauri UI 接続、実 session E2E、Windows Task Scheduler の自動登録、署名付きインストーラーは未検証/未実装です。標準運用はメイン AI の課題解決スキルです。

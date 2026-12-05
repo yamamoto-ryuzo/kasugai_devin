@@ -9,10 +9,9 @@
 ```text
 C:\devin\.devin\task-queue\ORCHESTRATION_STATE.md
 C:\devin\.devin\task-queue\USER_NOTIFICATIONS.md
-C:\devin\.devin\task-queue\queue.sqlite3
 ```
 
-`ORCHESTRATION_STATE.md` には queue 概要、実行中課題、次の ready 候補、ユーザー判断待ち、blocked 課題、再開手順、禁止事項を記録します。更新は `claim-next`, `heartbeat`, `finish-run`, `watch` のたびです。
+課題・状態・run/試行履歴・会話・通知の正本は各 repo の `.devin/RESULTS.md` です。SQLite は起動中だけの一時 projection で、`queue.sqlite3` は作成も参照もしません。`ORCHESTRATION_STATE.md` には RESULTS から再構成した queue 概要、次の候補、ユーザー判断待ち、再開手順、禁止事項を記録します。
 
 ## コンテキスト超過時の手順
 
@@ -36,9 +35,9 @@ python -m task_queue heartbeat --run-id R-...
 
 ## watchdog の動作
 
-`watch` は `runs.status=running` の `heartbeat_at` を `heartbeatTimeoutSec` と比較します。既定20分を超えたら:
+`watch` は RESULTS の `Devin管理:` に保存した `runs.status=running` の `heartbeat_at` を `heartbeatTimeoutSec` と比較します。既定20分を超えたら:
 
-1. run を `stalled` にし、エラーに「heartbeat timeout」を記録。
+1. run を `stalled` にし、エラーに「heartbeat timeout」を記録して RESULTS へ書戻す。
 2. task の試行上限未満なら `ready` に戻し、上限到達なら `blocked`。
 3. 未読通知と handoff MD を更新。
 4. Devin プロセスを kill しない。途中の作業ファイルを勝手に消去しない。
@@ -53,7 +52,7 @@ Windows Task Scheduler に登録する場合は `scripts\watchdog.cmd` を指定
 
 ## 通知
 
-人の判断待ちは自動処理から外し、`USER_NOTIFICATIONS.md` に出します。初期版はローカル Markdown と CLI 表示が通知面です。Windows toast / email / Teams などの外部送信はこの初期実装では行いません。
+人の判断待ちは自動処理から外し、RESULTS 内の通知記録から `USER_NOTIFICATIONS.md` を生成します。初期版はローカル Markdown と CLI 表示が通知面です。Windows toast / email / Teams などの外部送信はこの初期実装では行いません。
 
 ```powershell
 python -m task_queue notifications

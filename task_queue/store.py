@@ -1,18 +1,18 @@
-"""SQLite-backed task queue store.
+"""Rebuildable in-memory scheduler cache backed by repository RESULTS.md files.
 
-SQLite is used because concurrent Markdown edits are brittle. RESULTS.md remains
-important as a human/handoff view, but this database is the scheduler's state.
+No task state is persisted to queue.sqlite3; each repository RESULTS.md is the
+only durable task ledger.
 """
 from __future__ import annotations
 
 from pathlib import Path
 import sqlite3
 import uuid
+import json
 
 from .models import Task, utcnow
 
 SCHEMA = """
-PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -103,16 +103,104 @@ COLUMNS = [
 
 class TaskStore:
     def __init__(self, path: str | Path):
-        self.path = Path(path)
+        requested_path = Path(path)
+        self.path = (
+            requested_path
+            if requested_path.name == "repositories.json"
+            else requested_path.parent / "repositories.json"
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        self.conn = sqlite3.connect(":memory:", timeout=30, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self._load_repository_registry()
+
+    def _load_repository_registry(self) -> None:
+        if not self.path.exists():
+            return
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            repos = data.get("repositories", [])
+        except (OSError, ValueError, TypeError):
+            repos = []
+        for entry in repos:
+            repo = str(entry.get("repo", "")).strip()
+            if not repo:
+                continue
+            self.conn.execute(
+                """INSERT OR IGNORE INTO repositories(repo,enabled,created_at,updated_at)
+                   VALUES(?,?,?,?)""",
+                (repo, int(bool(entry.get("enabled", True))), utcnow(), utcnow()),
+            )
+            from .results_io import parse_results_md
+            for task in parse_results_md(Path(repo) / ".devin" / "RESULTS.md", repo):
+                self._cache_task(task)
+                self._restore_runtime(task)
+
+    def _restore_runtime(self, task: Task) -> None:
+        for run in task.metadata.get("_runs", []):
+            if not isinstance(run, dict) or not run.get("run_id"):
+                continue
+            self.conn.execute(
+                """INSERT OR REPLACE INTO runs(
+                     run_id,task_id,attempt,status,started_at,finished_at,heartbeat_at,
+                     session_id,pid,log_path,prompt_path,handoff_path,result_path,summary,error
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    run["run_id"], task.id, run.get("attempt", 0), run.get("status", "running"),
+                    run.get("started_at", ""), run.get("finished_at", ""), run.get("heartbeat_at", ""),
+                    run.get("session_id", ""), run.get("pid"), run.get("log_path", ""),
+                    run.get("prompt_path", ""), run.get("handoff_path", ""),
+                    run.get("result_path", ""), run.get("summary", ""), run.get("error", ""),
+                ),
+            )
+        for item in task.metadata.get("_notifications", []):
+            if isinstance(item, dict) and item.get("id"):
+                self.conn.execute(
+                    """INSERT OR REPLACE INTO notifications(id,task_id,level,message,created_at,read_at)
+                       VALUES(?,?,?,?,?,?)""",
+                    (
+                        item["id"], task.id, item.get("level", "info"), item.get("message", ""),
+                        item.get("created_at", ""), item.get("read_at", ""),
+                    ),
+                )
+        for item in task.metadata.get("_messages", []):
+            if isinstance(item, dict) and item.get("id"):
+                self.conn.execute(
+                    """INSERT OR REPLACE INTO task_messages(id,task_id,speaker,body,created_at)
+                       VALUES(?,?,?,?,?)""",
+                    (
+                        item["id"], task.id, item.get("speaker", "user"), item.get("body", ""),
+                        item.get("created_at", ""),
+                    ),
+                )
+
+    def _persist_task(self, task: Task, *, state: str | None = None) -> None:
+        from .results_io import sync_task_to_results
+        sync_task_to_results(
+            task, state=state or task.state, user_note=task.user_note,
+            summary=str(task.metadata.get("_summary", "")),
+        )
+        self._cache_task(task)
+
+    def _save_repository_registry(self) -> None:
+        rows = self.conn.execute(
+            "SELECT repo,enabled FROM repositories ORDER BY repo"
+        ).fetchall()
+        data = {
+            "version": 1,
+            "repositories": [
+                {"repo": row["repo"], "enabled": bool(row["enabled"])} for row in rows
+            ],
+        }
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(self.path)
 
     def close(self) -> None:
         self.conn.close()
 
-    def upsert_task(self, task: Task) -> Task:
+    def _cache_task(self, task: Task) -> Task:
         task.updated_at = utcnow()
         if task.repo:
             task.repo = self.register_repository(task.repo)
@@ -126,6 +214,15 @@ class TaskStore:
             params,
         )
         return task
+
+    def upsert_task(self, task: Task) -> Task:
+        if task.repo:
+            task.repo = self.register_repository(task.repo)
+        from .results_io import sync_task_to_results
+        sync_task_to_results(task, state=task.state)
+        cached = self._cache_task(task)
+        self._restore_runtime(cached)
+        return cached
 
     def add_task(self, **kwargs) -> Task:
         task = Task(id=kwargs.pop("id", None) or f"T-{uuid.uuid4().hex[:10]}", **kwargs)
@@ -167,6 +264,7 @@ class TaskStore:
                VALUES(?,1,?,?)""",
             (repo, timestamp, timestamp),
         )
+        self._save_repository_registry()
         return repo
 
     def list_repositories(self) -> list[dict[str, object]]:
@@ -187,6 +285,7 @@ class TaskStore:
             "UPDATE repositories SET enabled=?,updated_at=? WHERE repo=?",
             (int(enabled), utcnow(), repo),
         )
+        self._save_repository_registry()
 
     def mark_repository_imported(self, repo: str) -> None:
         repo = self.register_repository(repo)
@@ -210,6 +309,7 @@ class TaskStore:
                     raise RuntimeError("task is no longer waiting for a user")
                 if user_note.strip():
                     self.add_task_message(task_id, user_note)
+                    task = self.get(task_id)
                 else:
                     has_reply = self.conn.execute(
                         "SELECT 1 FROM task_messages WHERE task_id=? AND speaker='user' LIMIT 1",
@@ -218,13 +318,8 @@ class TaskStore:
                     if not has_reply:
                         raise ValueError("a user reply is required before resuming")
                 task.state = "ready"
-                self.upsert_task(task)
-                self.conn.execute(
-                    "UPDATE notifications SET read_at=? WHERE task_id=? AND read_at=''",
-                    (utcnow(), task_id),
-                )
-                from .results_io import sync_task_to_results
-                sync_task_to_results(task, state="ready", user_note=user_note, summary=summary)
+                self._mark_task_notifications_read(task)
+                self._persist_task(task, state="ready")
                 self.conn.execute("COMMIT")
             except Exception:
                 if self.conn.in_transaction:
@@ -241,9 +336,9 @@ class TaskStore:
             task.last_error = error
         if user_note:
             task.user_note = user_note
-        from .results_io import sync_task_to_results
-        sync_task_to_results(task, state=state, user_note=user_note, summary=summary)
-        self.upsert_task(task)
+        if summary:
+            task.metadata["_summary"] = summary
+        self._persist_task(task, state=state)
 
     def dependencies_done(self, task: Task) -> bool:
         for dep in task.depends_on:
@@ -255,28 +350,30 @@ class TaskStore:
     def start_run(self, task_id: str) -> str:
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            active = self.conn.execute(
-                """SELECT 1 FROM tasks WHERE state='running'
-                   UNION ALL SELECT 1 FROM runs WHERE status='running' LIMIT 1"""
-            ).fetchone()
-            if active:
+            if self.active_runs() or self.list_tasks(states=["running"]):
                 raise RuntimeError("another queue run is already active")
             task = self.get(task_id)
             if not task:
                 raise KeyError(task_id)
             if task.state != "ready":
                 raise RuntimeError(f"task is not ready: {task.state}")
-            task.attempts += 1
-            task.state = "running"
-            self.upsert_task(task)
             run_id = f"R-{uuid.uuid4().hex[:12]}"
             now = utcnow()
+            task.attempts += 1
+            task.state = "running"
+            run = {
+                "run_id": run_id, "attempt": task.attempts, "status": "running",
+                "started_at": now, "finished_at": "", "heartbeat_at": now,
+                "session_id": "", "pid": None, "log_path": "", "prompt_path": "",
+                "handoff_path": "", "result_path": "", "summary": "", "error": "",
+            }
+            task.metadata.setdefault("_runs", []).append(run)
+            task.metadata["_active_run_id"] = run_id
+            self._persist_task(task, state="running")
             self.conn.execute(
                 "INSERT INTO runs(run_id,task_id,attempt,status,started_at,heartbeat_at) VALUES(?,?,?,?,?,?)",
                 (run_id, task_id, task.attempts, "running", now, now),
             )
-            from .results_io import sync_task_to_results
-            sync_task_to_results(task, state="running")
             self.conn.execute("COMMIT")
             return run_id
         except Exception:
@@ -289,6 +386,17 @@ class TaskStore:
             return
         keys = ",".join(f"{k}=?" for k in fields)
         self.conn.execute(f"UPDATE runs SET {keys} WHERE run_id=?", (*fields.values(), run_id))
+        row = self.conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if not row:
+            return
+        task = self.get(row["task_id"])
+        if not task:
+            return
+        for run in task.metadata.setdefault("_runs", []):
+            if run.get("run_id") == run_id:
+                run.update(dict(row))
+                break
+        self._persist_task(task)
 
     def finish_run(self, run_id: str, status: str, *, summary: str = "", error: str = "") -> None:
         self.update_run(
@@ -302,6 +410,16 @@ class TaskStore:
     def active_runs(self) -> list[sqlite3.Row]:
         return self.conn.execute("SELECT * FROM runs WHERE status='running'").fetchall()
 
+    def find_run(self, run_id: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+
+    def latest_completed_run(self, task_id: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            """SELECT * FROM runs WHERE task_id=? AND status='completed'
+               ORDER BY finished_at DESC LIMIT 1""",
+            (task_id,),
+        ).fetchone()
+
     def heartbeat(self, run_id: str) -> None:
         self.update_run(run_id, heartbeat_at=utcnow())
 
@@ -313,9 +431,18 @@ class TaskStore:
 
     def notify(self, message: str, *, task_id: str = "", level: str = "info") -> str:
         nid = f"N-{uuid.uuid4().hex[:10]}"
+        created_at = utcnow()
+        task = self.get(task_id) if task_id else None
+        notification = {
+            "id": nid, "level": level, "message": message,
+            "created_at": created_at, "read_at": "",
+        }
+        if task:
+            task.metadata.setdefault("_notifications", []).append(notification)
+            self._persist_task(task)
         self.conn.execute(
             "INSERT INTO notifications(id,task_id,level,message,created_at) VALUES(?,?,?,?,?)",
-            (nid, task_id, level, message, utcnow()),
+            (nid, task_id, level, message, created_at),
         )
         return nid
 
@@ -326,6 +453,26 @@ class TaskStore:
 
     def mark_notification_read(self, notification_id: str) -> None:
         self.conn.execute("UPDATE notifications SET read_at=? WHERE id=?", (utcnow(), notification_id))
+        row = self.conn.execute(
+            "SELECT task_id FROM notifications WHERE id=?", (notification_id,)
+        ).fetchone()
+        if row and row["task_id"]:
+            task = self.get(row["task_id"])
+            if task:
+                for item in task.metadata.get("_notifications", []):
+                    if item.get("id") == notification_id:
+                        item["read_at"] = utcnow()
+                self._persist_task(task)
+
+    def _mark_task_notifications_read(self, task: Task) -> None:
+        timestamp = utcnow()
+        for item in task.metadata.get("_notifications", []):
+            if not item.get("read_at"):
+                item["read_at"] = timestamp
+                self.conn.execute(
+                    "UPDATE notifications SET read_at=? WHERE id=?",
+                    (timestamp, item.get("id", "")),
+                )
 
     def add_task_message(self, task_id: str, body: str, *, speaker: str = "user") -> str:
         if not self.get(task_id):
@@ -338,9 +485,15 @@ class TaskStore:
         if speaker not in {"user", "assistant", "system"}:
             raise ValueError(f"unsupported message speaker: {speaker}")
         message_id = f"M-{uuid.uuid4().hex[:12]}"
+        created_at = utcnow()
+        task = self.get(task_id)
+        task.metadata.setdefault("_messages", []).append({
+            "id": message_id, "speaker": speaker, "body": body, "created_at": created_at,
+        })
+        self._persist_task(task)
         self.conn.execute(
             "INSERT INTO task_messages(id,task_id,speaker,body,created_at) VALUES(?,?,?,?,?)",
-            (message_id, task_id, speaker, body, utcnow()),
+            (message_id, task_id, speaker, body, created_at),
         )
         return message_id
 

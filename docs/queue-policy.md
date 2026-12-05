@@ -10,7 +10,7 @@
 | GitHub Issue | `user` | RESULTS.md に記録後、repo 処理許可と共通キュー規則で判定 |
 | `.devin/RESULTS.md` | 行の `[origin:...]` | 各 repo の課題・標準状態・完了の正本。EXE/skill はここへ書き戻す |
 
-各 repo の `.devin/RESULTS.md` が課題一覧・状態・完了記録の正本です。EXE はそれらを一画面へ集約し、SQLite は全 repo 横断の優先順位付け、排他claim、試行/通知/チャットを扱う同期projectionです。SQLite を独立した課題台帳にせず、GUI/skill の状態変更は対象 RESULTS へ先に反映します。
+各 repo の `.devin/RESULTS.md` が課題・状態・会話・run/試行履歴・通知・完了の唯一の管理データSSOTです。EXE/CLI/skill は同じ台帳を読み書きします。`Devin管理:` 行はランタイム履歴を保持する機械可読領域です。SQLite は起動中だけの一時projectionで、永続化もプロセス間同期も行いません。
 
 GitHub は課題・結果の外部管理台帳です。GitHub Issue を処理する場合も、まず対象リポジトリの `.devin/RESULTS.md` に課題として記録し、既存のオーケストレーションskillが通常ルールで処理します。完了を RESULTS に記録した後、結果だけを GitHub Issue へ報告します。GitHub からキューへ直接実行登録する経路は設けません。
 
@@ -19,7 +19,7 @@ flowchart TD
     H[人が対象リポジトリを登録・選択] --> I[そのリポジトリの .devin/RESULTS.md を自動取込]
     G[GitHub Issue] -->|課題を取り込む場合| R[対象リポジトリの RESULTS.md に記録]
     R --> I
-    I --> Q[共有 SQLite scheduler projection]
+    I --> Q[process-local 一時 projection]
     H --> P{リポジトリの処理許可}
     P -->|停止| X[ready 課題は保持し候補から除外]
     P -->|許可| S[優先順位で次候補を選択]
@@ -29,7 +29,7 @@ flowchart TD
     N --> Q
     U -->|いいえ| A[メイン AI が既存 skill で1件ずつ処理]
     A --> V[既存 skill が検証・RESULTS を更新]
-    V -->|完了状態を同期| Q
+    V -->|RESULTSを次回同期| Q
     V --> C{GitHub Issue と関連付け済みか}
     C -->|はい| O[結果のみ GitHub Issue へ報告]
     C -->|いいえ| L[ローカル完了]
@@ -63,7 +63,7 @@ inbox -> ready -> running -> done
 
 - `inbox`: 内容や対象リポジトリを整理するまで選択しない
 - `ready`: repo 処理許可が有効で、依存/期限条件を満たせばスケジューラが選択可能
-- `running`: SQLite 上の run 記録。通常1件だけ。Devin Session の存在を意味しない
+- `running`: RESULTS 内の状態と `Devin管理:` run履歴。通常1件だけ。Devin Session の存在を意味しない
 - `needs_user`: 選択肢や許可が必要。通知して自動候補から外す
 - `blocked`: コード/環境/依存等のブロッカー。自動リトライ対象ではない
 - `deferred`: ユーザーが後回しにした課題。期限指定と手動再開をサポート

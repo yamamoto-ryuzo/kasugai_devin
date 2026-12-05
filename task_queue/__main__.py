@@ -89,7 +89,8 @@ def cmd_status(args, cfg):
     store = open_store(cfg)
     try:
         data = {
-            "db": str(db_path(cfg)),
+            "task_ssot": "各対象リポジトリの .devin/RESULTS.md",
+            "repository_registry": str(db_path(cfg)),
             "summary": queue_summary(store),
             "next": task_json(next_task(store)),
             "active_runs": [dict(r) for r in store.active_runs()],
@@ -242,7 +243,7 @@ def cmd_claim_next(args, cfg):
 def cmd_finish_run(args, cfg):
     store = open_store(cfg)
     try:
-        row = store.conn.execute("SELECT * FROM runs WHERE run_id=?", (args.run_id,)).fetchone()
+        row = store.find_run(args.run_id)
         if not row:
             raise SystemExit(f"run_id が見つかりません: {args.run_id}")
         task_id = row["task_id"]
@@ -332,14 +333,7 @@ def cmd_watch(args, cfg, *, quiet=False):
         stale = []
         for row in store.active_runs():
             try:
-                latest = store.conn.execute(
-                    "SELECT heartbeat_at FROM runs WHERE run_id=? AND status='running'",
-                    (row["run_id"],),
-                ).fetchone()
-                if not latest:
-                    continue
-                hb = latest["heartbeat_at"]
-                # SQLite timestamps are ISO UTC.  Use file-independent coarse comparison.
+                hb = row["heartbeat_at"]
                 from datetime import datetime, timezone
                 dt = datetime.fromisoformat(hb.replace("Z", "+00:00"))
                 age = now - dt.timestamp()

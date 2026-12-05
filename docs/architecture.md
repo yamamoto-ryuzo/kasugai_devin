@@ -8,12 +8,12 @@ KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく
 ユーザー / 検証結果 / 承認済み GitHub Issue
                     |
                     v
-       KASUGAI Devin 課題キュー (SQLite)
-       - 正規化 / 重複防止 / 優先順位
-       - 依存・人の判断待ち・試行回数
-       - ローカルの状態MD / 通知MDを生成
+       KASUGAI Devin (RESULTS.md SSOT)
+       - 各 repo の台帳を集約・優先順位計算
+       - 依存・人の判断待ち・試行回数・会話
+       - 課題状態を repo の RESULTS.md へ書戻し
                     |
-           claim-next / heartbeat
+           process-local projection / heartbeat
                     |
                     v
   メイン AI オーケストレーター (主役)
@@ -29,7 +29,7 @@ KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく
 
 必要な場合だけ:
   KASUGAI Devin (Rust + Tauri v2 + WebView2)
-       -- Tauri IPC --> SQLite queue
+       -- Tauri IPC --> RESULTS + process-local projection
        -- optional ACP stdio --> Devin セッション
 ```
 
@@ -38,11 +38,12 @@ KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく
 | コンポーネント | 主な責務 | やらないこと |
 |---|---|---|
 | メイン AI + 課題解決スキル | 実装・検証・成果判定 | 自由裁量で優先順位を入れ替える |
-| Rust + Tauri v2 EXE / WebView2 | 課題表示・入力・状態更新。Rust コマンドで SQLite を操作 | ローカル HTTP ポートを開く、並列で Devin を多数起動する |
-| Python CLI | 既存課題解決スキルとの互換、RESULTS同期、GitHub Issue staging/result comment、watchdog | Tauri UI と別の queue DB を作る |
-| 各 repo の `.devin/RESULTS.md` | 課題一覧・標準状態・完了記録の正本 | repo 横断の優先順位計算・排他claim |
-| SQLite | repo 横断 scheduler projection、claim/run lease、試行履歴、通知・会話 | 独立した課題台帳、RESULTS と競合する状態 |
-| `ORCHESTRATION_STATE.md` | コンテキストクリア後の復元ビュー | SQLite と別に編集して正本化する |
+| Rust + Tauri v2 EXE / WebView2 | RESULTS を集約表示し、課題・状態・会話を対応するファイルへ書戻す | ローカル HTTP ポートを開く、並列で Devin を多数起動する |
+| Python CLI | 既存課題解決スキルとの互換、RESULTS読書き、GitHub Issue staging/result comment、watchdog | 永続task DBを作る |
+| 各 repo の `.devin/RESULTS.md` | 課題・優先属性・状態・会話・試行/run履歴・通知・完了の唯一の正本 | repo 横断の優先順位計算 |
+| SQLite (`:memory:`) | 起動中だけの再構成可能な検索/ソートprojection | 永続化、プロセス間同期、独立した課題台帳 |
+| `repositories.json` | 登録repoと処理許可のアプリ設定 | 課題/実行状態の保存 |
+| `ORCHESTRATION_STATE.md` | コンテキストクリア後に読む作業引継ぎ | RESULTS と競合する課題状態の正本化 |
 | ACP | 必要時に EXE から Devin を呼ぶ接続方式 | 常時接続、判断を自動承認する仕組み |
 
 ## 負荷を抑える方針
@@ -57,20 +58,20 @@ KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく
 
 ## 正本の優先
 
-1. `<repo>/.devin/RESULTS.md`: 課題の存在・優先属性・標準状態・完了/検証記録
-2. `task-queue/queue.sqlite3`: RESULTS から同期した横断scheduler projectionと実行/通知の運用状態
-3. `ORCHESTRATION_STATE.md`: 上記をまとめた再開用スナップショット
-4. `USER_NOTIFICATIONS.md`: ユーザー判断・通知の未読一覧
+1. `<repo>/.devin/RESULTS.md`: 課題の存在・優先属性・標準状態・会話・試行/run履歴・通知・完了/検証記録
+2. `repositories.json`: 登録repoと処理許可のアプリ設定のみ
+3. `ORCHESTRATION_STATE.md`: RESULTS の現在値を参照する再開用ハンドオフ
+4. `USER_NOTIFICATIONS.md`: RESULTS から生成する未読通知ビュー
 
 EXE は登録した各 repo の RESULTS を集約する唯一の操作画面です。GitHub は外部のIssue/結果台帳に限り、Issue を対象 repo の RESULTS に記録してから skill で処理し、完了後に結果だけを報告します。
 
-必要な長期ログは SQLite に詰めず、run ごとのログディレクトリへ置き、DB/Markdown にはパスだけ記録する。
+SQLite projection はプロセス終了時に破棄され、次回起動時に各 RESULTS から再構成します。長期ログは run ごとのログディレクトリへ置き、RESULTS の `Devin管理:` に参照先と短い要約を記録します。
 
 ## 段階的な導入
 
 ### Phase 1 (実装済みの基盤)
 
-SQLite キュー、優先順位、RESULTS.md import/export、手動 GitHub 同期、claim/finish/heartbeat、引き継ぎ MD、stale watchdog、ACP v1 クライアント。
+RESULTS.md を唯一の課題SSOTとする優先順位処理、手動 GitHub 同期、process-local projectionによるclaim/finish/heartbeat、引き継ぎ MD、stale watchdog、ACP v1 クライアント。
 
 ### Phase 2 (実運用への定着)
 
@@ -78,6 +79,6 @@ SQLite キュー、優先順位、RESULTS.md import/export、手動 GitHub 同�
 
 ### Phase 3 (Windows desktop EXE)
 
-状態・優先順位・判断待ちを操作する Rust + Tauri v2 UI と Cargo release build を追加。画面は Windows WebView2、キューは Python CLI と同じ SQLite schema/path を使う。Tauri app は TCP listener を起動せず、終了時に管理対象 child process の cleanup を行う。ACP の Tauri UI 接続とインストーラーバンドルは未実装/未検証。
+状態・優先順位・判断待ちを操作する Rust + Tauri v2 UI と Cargo release build を追加。画面は Windows WebView2。Rust/Python のSQLiteは process-local projectionであり、状態は各 RESULTS から読書きする。Tauri app は TCP listener を起動せず、終了時に管理対象 child process の cleanup を行う。ACP の Tauri UI 接続とインストーラーバンドルは未実装/未検証。
 
 補助 EXE は Devin 本体の内部を改造せず、ユーザー端末に置く Tauri desktop app。

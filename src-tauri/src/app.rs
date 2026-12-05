@@ -291,7 +291,6 @@ struct ImportedResult {
     repo: String,
     description: String,
     state: String,
-    has_source_state: bool,
     origin: String,
     severity: String,
     priority: i64,
@@ -299,7 +298,10 @@ struct ImportedResult {
     source_ref: String,
     github_repo: String,
     github_number: Option<i64>,
-    urgent: bool,
+    user_note: String,
+    attempts: i64,
+    max_attempts: i64,
+    metadata: Value,
 }
 
 fn now() -> String {
@@ -336,6 +338,74 @@ fn register_repository_in_db(db: &Connection, repo: &str) -> Result<String, Stri
     )
     .map_err(|e| e.to_string())?;
     Ok(repo)
+}
+
+fn list_repository_paths(db: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = db
+        .prepare("SELECT repo FROM repositories ORDER BY repo")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|e| e.to_string());
+    rows
+}
+
+fn save_repository_registry(db: &Connection, path: &PathBuf) -> Result<(), String> {
+    let mut stmt = db
+        .prepare("SELECT repo,enabled FROM repositories ORDER BY repo")
+        .map_err(|e| e.to_string())?;
+    let repositories = stmt
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "repo": row.get::<_, String>(0)?,
+                "enabled": row.get::<_, i64>(1)? != 0,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let content = serde_json::to_vec_pretty(&serde_json::json!({
+        "version": 1,
+        "repositories": repositories,
+    }))
+    .map_err(|e| e.to_string())?;
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, content).map_err(|e| e.to_string())?;
+    fs::rename(temporary, path).map_err(|e| e.to_string())
+}
+
+fn load_repository_registry(db: &mut Connection, path: &PathBuf) -> Result<(), String> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let value: Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+    let Some(repositories) = value.get("repositories").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for entry in repositories {
+        let Some(repo) = entry.get("repo").and_then(Value::as_str) else {
+            continue;
+        };
+        register_repository_in_db(db, repo)?;
+        db.execute(
+            "UPDATE repositories SET enabled=?1 WHERE repo=?2",
+            params![
+                i64::from(
+                    entry
+                        .get("enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+                ),
+                repo
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn stable_results_id(repo: &str, title: &str) -> String {
@@ -465,6 +535,159 @@ fn write_task_to_results(
     fs::write(path, format!("{}\n", lines.join("\n"))).map_err(|e| e.to_string())
 }
 
+fn write_task_metadata_line(repo: &str, title: &str, metadata: &Value) -> Result<(), String> {
+    let path = ensure_results_file(repo)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut section = "";
+    for index in 0..lines.len() {
+        let line = lines[index].as_str();
+        if line.starts_with("## ") {
+            section = if line == "## 未完了の課題" || line == "## 完了した課題" {
+                line
+            } else {
+                ""
+            };
+            continue;
+        }
+        if section.is_empty() || !(line.starts_with("- [ ]") || line.starts_with("- [x]")) {
+            continue;
+        }
+        let raw = line
+            .strip_prefix("- [ ]")
+            .or_else(|| line.strip_prefix("- [x]"))
+            .unwrap_or("")
+            .trim();
+        if clean_title_and_tags(raw).0 != title {
+            continue;
+        }
+        let mut end = index + 1;
+        while end < lines.len()
+            && !lines[end].starts_with("## ")
+            && !lines[end].starts_with("- [ ]")
+            && !lines[end].starts_with("- [x]")
+        {
+            end += 1;
+        }
+        let mut cursor = index + 1;
+        while cursor < end {
+            if lines[cursor].trim().starts_with("- Devin管理:") {
+                lines.remove(cursor);
+                end -= 1;
+            } else {
+                cursor += 1;
+            }
+        }
+        lines.insert(
+            index + 1,
+            format!(
+                "  - Devin管理: {}",
+                serde_json::to_string(metadata).map_err(|e| e.to_string())?
+            ),
+        );
+        fs::write(path, format!("{}\n", lines.join("\n"))).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    Err(format!("RESULTS task not found: {title}"))
+}
+
+fn sync_task_metadata_to_results(db: &Connection, task_id: &str) -> Result<(), String> {
+    let row: Option<(String, String, i64, i64, String, String)> = db
+        .query_row(
+            "SELECT repo,title,attempts,max_attempts,last_error,metadata FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((repo, title, attempts, max_attempts, last_error, metadata_text)) = row else {
+        return Err(format!("task not found: {task_id}"));
+    };
+    let mut metadata: Value =
+        serde_json::from_str(&metadata_text).unwrap_or_else(|_| serde_json::json!({}));
+    metadata["id"] = Value::String(task_id.to_string());
+    metadata["attempts"] = Value::from(attempts);
+    metadata["max_attempts"] = Value::from(max_attempts);
+    metadata["last_error"] = Value::String(last_error);
+
+    let mut runs_stmt = db
+        .prepare(
+            "SELECT run_id,attempt,status,started_at,finished_at,heartbeat_at,session_id,pid,
+                    log_path,prompt_path,handoff_path,result_path,summary,error
+             FROM runs WHERE task_id=?1 ORDER BY started_at",
+        )
+        .map_err(|e| e.to_string())?;
+    metadata["_runs"] = Value::Array(
+        runs_stmt
+            .query_map(params![task_id], |row| {
+                Ok(serde_json::json!({
+                    "run_id": row.get::<_, String>(0)?,
+                    "attempt": row.get::<_, i64>(1)?,
+                    "status": row.get::<_, String>(2)?,
+                    "started_at": row.get::<_, String>(3)?,
+                    "finished_at": row.get::<_, String>(4)?,
+                    "heartbeat_at": row.get::<_, String>(5)?,
+                    "session_id": row.get::<_, String>(6)?,
+                    "pid": row.get::<_, Option<i64>>(7)?,
+                    "log_path": row.get::<_, String>(8)?,
+                    "prompt_path": row.get::<_, String>(9)?,
+                    "handoff_path": row.get::<_, String>(10)?,
+                    "result_path": row.get::<_, String>(11)?,
+                    "summary": row.get::<_, String>(12)?,
+                    "error": row.get::<_, String>(13)?,
+                }))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?,
+    );
+    let mut notifications_stmt = db
+        .prepare("SELECT id,level,message,created_at,read_at FROM notifications WHERE task_id=?1")
+        .map_err(|e| e.to_string())?;
+    metadata["_notifications"] = Value::Array(
+        notifications_stmt
+            .query_map(params![task_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "level": row.get::<_, String>(1)?,
+                    "message": row.get::<_, String>(2)?,
+                    "created_at": row.get::<_, String>(3)?,
+                    "read_at": row.get::<_, String>(4)?,
+                }))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?,
+    );
+    let mut messages_stmt = db
+        .prepare("SELECT id,speaker,body,created_at FROM task_messages WHERE task_id=?1")
+        .map_err(|e| e.to_string())?;
+    metadata["_messages"] = Value::Array(
+        messages_stmt
+            .query_map(params![task_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "speaker": row.get::<_, String>(1)?,
+                    "body": row.get::<_, String>(2)?,
+                    "created_at": row.get::<_, String>(3)?,
+                }))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?,
+    );
+    write_task_metadata_line(&repo, &title, &metadata)
+}
+
 fn shared_state_dir() -> PathBuf {
     std::env::var_os("KASUGAI_DEVIN_STATE_DIR")
         .map(PathBuf::from)
@@ -475,9 +698,7 @@ fn init_db(path: &PathBuf) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let conn = Connection::open(path).map_err(|e| e.to_string())?;
-    conn.pragma_update(None, "journal_mode", "WAL")
-        .map_err(|e| e.to_string())?;
+    let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(|e| e.to_string())?;
     conn.execute_batch(
@@ -667,36 +888,47 @@ fn build_imported_result(
     let github_number = tags
         .get("github_number")
         .and_then(|value| value.parse::<i64>().ok());
+    let mut metadata: Value = fields
+        .get("Devin管理")
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let managed_id = metadata.get("id").and_then(Value::as_str);
     let mut hasher = Sha256::new();
     hasher.update(repo.as_bytes());
     hasher.update([0]);
     hasher.update(title.as_bytes());
     let digest = hasher.finalize();
-    let stable_id = if !github_repo.is_empty() {
-        github_number
-            .map(|number| format!("gh-{}-{number}", github_repo.replace('/', "-")))
-            .unwrap_or_else(|| {
-                format!(
-                    "results-{}",
-                    digest[..6]
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect::<String>()
-                )
-            })
-    } else {
-        format!(
-            "results-{}",
-            digest[..6]
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        )
-    };
+    let stable_id = managed_id.map(str::to_string).unwrap_or_else(|| {
+        if !github_repo.is_empty() {
+            github_number
+                .map(|number| format!("gh-{}-{number}", github_repo.replace('/', "-")))
+                .unwrap_or_else(|| {
+                    format!(
+                        "results-{}",
+                        digest[..6]
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect::<String>()
+                    )
+                })
+        } else {
+            format!(
+                "results-{}",
+                digest[..6]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            )
+        }
+    });
     let checkbox_done = fields
         .get("_checkbox_state")
         .is_some_and(|value| value == "done");
-    let has_source_state = status_state.is_some() || checkbox_done;
+    metadata["urgent"] = Value::Bool(
+        tags.get("urgent")
+            .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+    );
     Some(ImportedResult {
         id: stable_id,
         title: title.clone(),
@@ -709,7 +941,6 @@ fn build_imported_result(
                 "ready".to_string()
             }
         }),
-        has_source_state,
         origin: origin.to_string(),
         severity: severity.to_string(),
         priority,
@@ -717,9 +948,16 @@ fn build_imported_result(
         source_ref: format!("{source_path}: {title}"),
         github_repo,
         github_number,
-        urgent: tags
-            .get("urgent")
-            .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+        user_note: fields.get("ユーザー確認").cloned().unwrap_or_default(),
+        attempts: metadata
+            .get("attempts")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        max_attempts: metadata
+            .get("max_attempts")
+            .and_then(Value::as_i64)
+            .unwrap_or(2),
+        metadata,
     })
 }
 
@@ -919,7 +1157,9 @@ fn register_repository(state: State<'_, AppState>, repo: String) -> Result<Strin
         return Err("指定したリポジトリのフォルダが見つかりません".to_string());
     }
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    register_repository_in_db(&db, &repo)
+    let repo = register_repository_in_db(&db, &repo)?;
+    save_repository_registry(&db, &state.db_path)?;
+    Ok(repo)
 }
 
 #[tauri::command]
@@ -936,6 +1176,7 @@ fn set_repository_enabled(
         params![i64::from(enabled), now(), repo],
     )
     .map_err(|e| e.to_string())?;
+    save_repository_registry(&db, &state.db_path)?;
     Ok(())
 }
 
@@ -966,6 +1207,18 @@ fn add_task(
     }
     let created_at = now();
     let id = stable_results_id(&repo, title);
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    refresh_repo_results(&mut db, &repo)?;
+    let already_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE repo=?1 AND title=?2)",
+            params![repo, title],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if already_exists {
+        return Err("同じタイトルの課題がRESULTS.mdに既にあります".to_string());
+    }
     write_task_to_results(
         &repo,
         title,
@@ -977,8 +1230,8 @@ fn add_task(
         "",
         "",
     )?;
-    let db = state.db.lock().map_err(|e| e.to_string())?;
     register_repository_in_db(&db, &repo)?;
+    save_repository_registry(&db, &state.db_path)?;
     db.execute(
         "INSERT INTO tasks (
             id,title,repo,description,origin,severity,state,priority,execution_mode,
@@ -989,6 +1242,7 @@ fn add_task(
         params![id, title, repo, description, origin, severity, format!("{repo}/.devin/RESULTS.md: {title}"), created_at],
     )
     .map_err(|e| e.to_string())?;
+    sync_task_metadata_to_results(&db, &id)?;
     Ok(id)
 }
 
@@ -1013,18 +1267,18 @@ fn import_results_into_db(
             .execute(
                 "INSERT INTO tasks(
                     id,title,repo,description,origin,severity,state,priority,execution_mode,
-                    source_ref,github_repo,github_number,created_at,updated_at,metadata
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14)
+                    source_ref,github_repo,github_number,created_at,updated_at,user_note,
+                    attempts,max_attempts,last_error,metadata
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14,?15,?16,?17,?18)
                  ON CONFLICT(id) DO UPDATE SET
                     title=excluded.title,repo=excluded.repo,description=excluded.description,
-                    origin=excluded.origin,severity=excluded.severity,
-                    state=CASE WHEN ?15 THEN excluded.state ELSE tasks.state END,
+                    origin=excluded.origin,severity=excluded.severity,state=excluded.state,
                     priority=excluded.priority,
                     execution_mode=excluded.execution_mode,source_ref=excluded.source_ref,
                     github_repo=excluded.github_repo,github_number=excluded.github_number,
-                    metadata=CASE WHEN excluded.metadata!='{}' THEN excluded.metadata ELSE tasks.metadata END,
-                    updated_at=excluded.updated_at
-                 WHERE tasks.state!='running'",
+                    user_note=excluded.user_note,attempts=excluded.attempts,
+                    max_attempts=excluded.max_attempts,last_error=excluded.last_error,
+                    metadata=excluded.metadata,updated_at=excluded.updated_at",
                 params![
                     task.id,
                     task.title,
@@ -1038,13 +1292,124 @@ fn import_results_into_db(
                     task.source_ref,
                     task.github_repo,
                     task.github_number,
-                    timestamp
-                    ,if task.urgent { "{\"urgent\":true}" } else { "{}" },
-                    task.has_source_state
+                    timestamp,
+                    task.user_note,
+                    task.attempts,
+                    task.max_attempts,
+                    task.metadata
+                        .get("last_error")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    task.metadata.to_string(),
                 ],
             )
             .map_err(|e| e.to_string())?;
         imported += changed;
+        tx.execute("DELETE FROM runs WHERE task_id=?1", params![task.id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM notifications WHERE task_id=?1",
+            params![task.id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM task_messages WHERE task_id=?1",
+            params![task.id],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(runs) = task.metadata.get("_runs").and_then(Value::as_array) {
+            for run in runs {
+                tx.execute(
+                    "INSERT OR REPLACE INTO runs(
+                       run_id,task_id,attempt,status,started_at,finished_at,heartbeat_at,
+                       session_id,pid,log_path,prompt_path,handoff_path,result_path,summary,error
+                     ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                    params![
+                        run.get("run_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        task.id,
+                        run.get("attempt")
+                            .and_then(Value::as_i64)
+                            .unwrap_or_default(),
+                        run.get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("running"),
+                        run.get("started_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("finished_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("heartbeat_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("session_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("pid").and_then(Value::as_i64),
+                        run.get("log_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("prompt_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("handoff_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("result_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("summary")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        run.get("error").and_then(Value::as_str).unwrap_or_default(),
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(items) = task
+            .metadata
+            .get("_notifications")
+            .and_then(Value::as_array)
+        {
+            for item in items {
+                tx.execute(
+                    "INSERT OR REPLACE INTO notifications(id,task_id,level,message,created_at,read_at)
+                     VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![
+                        item.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        task.id,
+                        item.get("level").and_then(Value::as_str).unwrap_or("info"),
+                        item.get("message").and_then(Value::as_str).unwrap_or_default(),
+                        item.get("created_at").and_then(Value::as_str).unwrap_or_default(),
+                        item.get("read_at").and_then(Value::as_str).unwrap_or_default(),
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(items) = task.metadata.get("_messages").and_then(Value::as_array) {
+            for item in items {
+                tx.execute(
+                    "INSERT OR REPLACE INTO task_messages(id,task_id,speaker,body,created_at)
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![
+                        item.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        task.id,
+                        item.get("speaker")
+                            .and_then(Value::as_str)
+                            .unwrap_or("user"),
+                        item.get("body").and_then(Value::as_str).unwrap_or_default(),
+                        item.get("created_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
     }
     tx.execute(
         "UPDATE repositories SET last_import_at=?1,updated_at=?1 WHERE repo=?2",
@@ -1053,6 +1418,28 @@ fn import_results_into_db(
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(imported)
+}
+
+fn refresh_repo_results(db: &mut Connection, repo: &str) -> Result<(), String> {
+    let results_path = ensure_results_file(repo)?;
+    let tasks = parse_results_file(&results_path.to_string_lossy(), repo)?;
+    import_results_into_db(db, &tasks, repo)?;
+    Ok(())
+}
+
+fn refresh_task_results(db: &mut Connection, task_id: &str) -> Result<(), String> {
+    let repo: Option<String> = db
+        .query_row(
+            "SELECT repo FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(repo) = repo else {
+        return Err("課題が見つかりません".to_string());
+    };
+    refresh_repo_results(db, &repo)
 }
 
 #[tauri::command]
@@ -1064,7 +1451,9 @@ fn import_results(state: State<'_, AppState>, path: String, repo: String) -> Res
     }
     let tasks = parse_results_file(path, &repo)?;
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    import_results_into_db(&mut db, &tasks, &repo)
+    let imported = import_results_into_db(&mut db, &tasks, &repo)?;
+    save_repository_registry(&db, &state.db_path)?;
+    Ok(imported)
 }
 
 #[tauri::command]
@@ -1077,7 +1466,9 @@ fn import_repository_results(state: State<'_, AppState>, repo: String) -> Result
     let results_path = ensure_results_file(&repo)?;
     let tasks = parse_results_file(&results_path.to_string_lossy(), &repo)?;
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    import_results_into_db(&mut db, &tasks, &repo)
+    let imported = import_results_into_db(&mut db, &tasks, &repo)?;
+    save_repository_registry(&db, &state.db_path)?;
+    Ok(imported)
 }
 
 #[tauri::command]
@@ -1163,6 +1554,7 @@ fn send_task_reply(
     resume: bool,
 ) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    refresh_task_results(&mut db, &task_id)?;
     let task_record: Option<(String, String, String, String, String, i64)> = db
         .query_row(
             "SELECT repo,title,description,origin,severity,priority FROM tasks WHERE id=?1",
@@ -1197,7 +1589,7 @@ fn send_task_reply(
             &message,
         )?;
     }
-    Ok(())
+    sync_task_metadata_to_results(&db, &task_id)
 }
 
 fn send_task_reply_to_db(
@@ -1250,7 +1642,19 @@ fn mark_notification_read(
     state: State<'_, AppState>,
     notification_id: String,
 ) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    let task_id: Option<String> = db
+        .query_row(
+            "SELECT task_id FROM notifications WHERE id=?1",
+            params![notification_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(task_id) = task_id else {
+        return Err("未読通知が見つかりません".to_string());
+    };
+    refresh_task_results(&mut db, &task_id)?;
     let changed = db
         .execute(
             "UPDATE notifications SET read_at=?1 WHERE id=?2 AND read_at=''",
@@ -1260,6 +1664,7 @@ fn mark_notification_read(
     if changed == 0 {
         return Err("未読通知が見つかりません".to_string());
     }
+    sync_task_metadata_to_results(&db, &task_id)?;
     Ok(())
 }
 
@@ -1283,6 +1688,7 @@ fn set_task_state(
         return Err("許可されていない状態です".to_string());
     }
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    refresh_task_results(&mut db, &task_id)?;
     let note = note.unwrap_or_default();
     let task_record: Option<(String, String, String, String, String, i64)> = db
         .query_row(
@@ -1314,7 +1720,7 @@ fn set_task_state(
             .map_err(|e| e.to_string())?;
         if current_state == "needs_user" {
             send_task_reply_to_db(&mut db, &task_id, &note, true)?;
-            return write_task_to_results(
+            write_task_to_results(
                 &repo,
                 &title,
                 &description,
@@ -1324,7 +1730,8 @@ fn set_task_state(
                 "ready",
                 "",
                 &note,
-            );
+            )?;
+            return sync_task_metadata_to_results(&db, &task_id);
         }
     }
     let tx = db
@@ -1378,7 +1785,8 @@ fn set_task_state(
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    sync_task_metadata_to_results(&db, &task_id)
 }
 
 #[cfg(test)]
@@ -1428,7 +1836,19 @@ fn claim_next_from_db(db: &mut Connection) -> Result<Option<ClaimedTask>, String
 
 #[tauri::command]
 fn heartbeat(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    let task_id: Option<String> = db
+        .query_row(
+            "SELECT task_id FROM runs WHERE run_id=?1 AND status='running'",
+            params![run_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(task_id) = task_id else {
+        return Err("実行中の run がありません".to_string());
+    };
+    refresh_task_results(&mut db, &task_id)?;
     let changed = db
         .execute(
             "UPDATE runs SET heartbeat_at=?1 WHERE run_id=?2 AND status='running'",
@@ -1438,7 +1858,7 @@ fn heartbeat(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
     if changed == 0 {
         return Err("実行中の run がありません".to_string());
     }
-    Ok(())
+    sync_task_metadata_to_results(&db, &task_id)
 }
 
 #[tauri::command]
@@ -1455,7 +1875,19 @@ fn finish_run(
         _ => return Err("不正な完了状態です".to_string()),
     };
     let finished_at = now();
-    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    let task_id: Option<String> = db
+        .query_row(
+            "SELECT task_id FROM runs WHERE run_id=?1",
+            params![run_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(task_id) = task_id else {
+        return Err("実行中の run がありません".to_string());
+    };
+    refresh_task_results(&mut db, &task_id)?;
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
     let task_id: Option<String> = tx
         .query_row(
@@ -1528,12 +1960,14 @@ fn finish_run(
         } else {
             ""
         },
-    )
+    )?;
+    sync_task_metadata_to_results(&db, &task_id)
 }
 
 #[tauri::command]
 fn db_location(state: State<'_, AppState>) -> String {
-    state.db_path.to_string_lossy().into_owned()
+    let _ = state;
+    "課題の正本: 各repoの .devin/RESULTS.md（queue.sqlite3 は使用しません）".to_string()
 }
 
 #[tauri::command]
@@ -1564,8 +1998,17 @@ fn main() {
     let state_mode = mode.clone();
     let app = tauri::Builder::default()
         .setup(move |app| {
-            let db_path = shared_state_dir().join("queue.sqlite3");
-            let db = init_db(&db_path).map_err(std::io::Error::other)?;
+            let db_path = shared_state_dir().join("repositories.json");
+            let mut db = init_db(&db_path).map_err(std::io::Error::other)?;
+            load_repository_registry(&mut db, &db_path).map_err(std::io::Error::other)?;
+            for repository in list_repository_paths(&db).map_err(std::io::Error::other)? {
+                let results_path =
+                    ensure_results_file(&repository).map_err(std::io::Error::other)?;
+                let tasks = parse_results_file(&results_path.to_string_lossy(), &repository)
+                    .map_err(std::io::Error::other)?;
+                import_results_into_db(&mut db, &tasks, &repository)
+                    .map_err(std::io::Error::other)?;
+            }
             app.manage(AppState {
                 db: Mutex::new(db),
                 db_path,
@@ -1637,6 +2080,10 @@ mod tests {
     #[test]
     fn schema_is_compatible_with_python_queue_store() {
         let (path, db) = temp_db();
+        assert!(
+            !path.exists(),
+            "the in-memory projection must not create a database file"
+        );
         let columns = db
             .prepare("PRAGMA table_info(tasks)")
             .unwrap()
@@ -1845,7 +2292,10 @@ mod tests {
     #[test]
     fn results_import_deduplicates_and_preserves_waiting_state() {
         let (path, mut db) = temp_db();
-        let md_path = path.with_extension("md");
+        let repo_path = path.with_extension("repo");
+        std::fs::create_dir_all(repo_path.join(".devin")).unwrap();
+        let repo = repo_path.to_string_lossy().into_owned();
+        let md_path = repo_path.join(".devin").join("RESULTS.md");
         std::fs::write(
             &md_path,
             "# RESULTS\n\n## 未完了の課題\n\
@@ -1854,19 +2304,26 @@ mod tests {
              - メモ: 再現手順\n\n## 完了した課題\n",
         )
         .unwrap();
-        let repo = "C:\\devin\\example";
-        let tasks = parse_results_file(md_path.to_str().unwrap(), repo).unwrap();
+        let tasks = parse_results_file(md_path.to_str().unwrap(), &repo).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].origin, "verification");
         assert_eq!(tasks[0].severity, "blocker");
         assert!(tasks[0].description.contains("再現手順"));
-        assert_eq!(import_results_into_db(&mut db, &tasks, repo).unwrap(), 1);
-        db.execute(
-            "UPDATE tasks SET state='needs_user',user_note='回答待ち' WHERE id=?1",
-            params![tasks[0].id],
+        assert_eq!(import_results_into_db(&mut db, &tasks, &repo).unwrap(), 1);
+        write_task_to_results(
+            &repo,
+            "停止する課題",
+            &tasks[0].description,
+            "verification",
+            "blocker",
+            0,
+            "needs_user",
+            "",
+            "回答待ち",
         )
         .unwrap();
-        assert_eq!(import_results_into_db(&mut db, &tasks, repo).unwrap(), 1);
+        let tasks = parse_results_file(md_path.to_str().unwrap(), &repo).unwrap();
+        assert_eq!(import_results_into_db(&mut db, &tasks, &repo).unwrap(), 1);
         let (state, note): (String, String) = db
             .query_row(
                 "SELECT state,user_note FROM tasks WHERE id=?1",
@@ -1878,7 +2335,7 @@ mod tests {
         assert_eq!(note, "回答待ち");
         drop(db);
         let _ = std::fs::remove_file(path);
-        let _ = std::fs::remove_file(md_path);
+        let _ = std::fs::remove_dir_all(repo_path);
     }
 
     #[test]
@@ -1896,7 +2353,6 @@ mod tests {
         let tasks = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].state, "needs_user");
-        assert!(tasks[0].has_source_state);
         import_results_into_db(&mut db, &tasks, &repo).unwrap();
         let state: String = db
             .query_row(
@@ -1929,5 +2385,85 @@ mod tests {
         drop(db);
         let _ = fs::remove_file(db_path);
         let _ = fs::remove_dir_all(repo_path);
+    }
+
+    #[test]
+    fn results_rebuilds_runtime_history_without_a_persistent_queue_database() {
+        let (db_path, mut db) = temp_db();
+        let repo_path = db_path.with_extension("repo");
+        std::fs::create_dir_all(repo_path.join(".devin")).unwrap();
+        let repo = repo_path.to_string_lossy().into_owned();
+        let results = repo_path.join(".devin").join("RESULTS.md");
+        std::fs::write(
+            &results,
+            "# RESULTS\n\n## 未完了の課題\n- [ ] [origin:user] [severity:none] runtime task\n\n## 完了した課題\n",
+        )
+        .unwrap();
+        let tasks = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
+        let task_id = tasks[0].id.clone();
+        import_results_into_db(&mut db, &tasks, &repo).unwrap();
+        db.execute(
+            "UPDATE tasks SET state='done',attempts=1 WHERE id=?1",
+            params![task_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO runs(run_id,task_id,attempt,status,started_at,finished_at,heartbeat_at,summary)
+             VALUES('run-ssot',?1,1,'completed','start','finish','finish','verified')",
+            params![task_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO task_messages(id,task_id,speaker,body,created_at)
+             VALUES('message-ssot',?1,'user','please verify','message-time')",
+            params![task_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO notifications(id,task_id,level,message,created_at,read_at)
+             VALUES('notification-ssot',?1,'info','verified','notice-time','read-time')",
+            params![task_id],
+        )
+        .unwrap();
+        write_task_to_results(
+            &repo,
+            "runtime task",
+            "",
+            "user",
+            "none",
+            0,
+            "done",
+            "verified",
+            "",
+        )
+        .unwrap();
+        sync_task_metadata_to_results(&db, &task_id).unwrap();
+
+        let (reopened_path, mut reopened) = temp_db();
+        let tasks = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
+        assert_eq!(tasks[0].id, task_id);
+        assert_eq!(tasks[0].state, "done");
+        import_results_into_db(&mut reopened, &tasks, &repo).unwrap();
+        let (attempts, message_count, notification_count, run_status): (i64, i64, i64, String) =
+            reopened
+                .query_row(
+                    "SELECT t.attempts,
+                            (SELECT COUNT(*) FROM task_messages WHERE task_id=t.id),
+                            (SELECT COUNT(*) FROM notifications WHERE task_id=t.id),
+                            (SELECT status FROM runs WHERE task_id=t.id)
+                     FROM tasks t WHERE t.id=?1",
+                    params![task_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+        assert_eq!(attempts, 1);
+        assert_eq!(message_count, 1);
+        assert_eq!(notification_count, 1);
+        assert_eq!(run_status, "completed");
+        assert!(!db_path.exists());
+        assert!(!reopened_path.exists());
+        drop(db);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(repo_path);
     }
 }

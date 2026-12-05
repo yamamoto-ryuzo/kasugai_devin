@@ -17,7 +17,7 @@ triggers:
 4. `python -m task_queue status` と `python -m task_queue next` でキュー状況を確認。
 5. 実行中課題がある場合は二重着手せず、run と worktree 状態を点検する。旧セッションの終了を確認後にだけ stale run を再開する。
 
-各対象 repo の `.devin/RESULTS.md` が課題一覧・完了状態の正本です。共有 SQLite は複数 repo を横断して優先順位付け/逐次claimする scheduler projection と実行履歴であり、別の課題台帳として手編集しません。Tauri は登録済み repo の RESULTS を集約表示し、状態変更を対応する RESULTS へ書き戻します。
+各対象 repo の `.devin/RESULTS.md` が課題・状態・会話・run/試行履歴・通知・完了の唯一の管理データSSOTです。SQLiteは起動中だけの再構成可能な一時projectionで、queue.sqlite3を作成・参照しません。Tauri/CLIは登録済みrepoのRESULTSを集約表示し、状態変更を対応するRESULTSへ書き戻します。
 
 ## ユーザーの新規入力
 
@@ -32,7 +32,7 @@ triggers:
 2. 課題の repo へ移り、既存の **`run-next-task`** の調査・実装・検証手順を使う。候補を自分で差し替えない。
 3. 重要な作業境界で `python -m task_queue heartbeat --run-id <run_id>` を実行する。長時間の無出力作業では少なくとも設定タイムアウトの半分より短い間隔で heartbeat。
 4. 実装、適切なテスト、リポジトリ規則の検証を行う。危険操作は規則に従ってユーザー確認。
-5. 先に対象 repo の `.devin/RESULTS.md` を更新して完了/判断待ちを記録し、その後 CLI で scheduler projection/run を同期する:
+5. 対象 repo の `.devin/RESULTS.md` に状態とrun履歴を直接記録する。CLIは同じRESULTSを読み直し、必要なら一時projectionを再構成する:
    - 完了: `finish-run <run_id> --status completed --summary "..."`
    - 再試行可能な失敗: `finish-run <run_id> --status failed --retry --error "..."`
    - ユーザー判断待ち: `finish-run <run_id> --status needs_user --note "..."`

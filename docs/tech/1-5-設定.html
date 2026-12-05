@@ -15,11 +15,11 @@ python -m task_queue --help</pre>
       <tr><td><code>finish-run</code></td><td>run の終端と task state を反映</td></tr>
       <tr><td><code>watch</code></td><td>heartbeat timeout を検査して stale run を回復</td></tr>
       <tr><td><code>import-results</code></td><td>repo RESULTS の未完了課題を取込</td></tr>
-      <tr><td>Tauri RESULTS 取込</td><td>画面から未完了チェックボックスを SQLite へ import</td></tr>
+<tr><td>Tauri RESULTS 取込</td><td>画面から `.devin/RESULTS.md` を読み、プロセス内projectionを再構成</td></tr>
       <tr><td>Tauri 通知</td><td>未読通知を表示し、確認後に既読化</td></tr>
     </tbody></table></div>
     <h2>State directory</h2>
-    <p>既定 `C:\devin\.devin\task-queue`。`KASUGAI_DEVIN_STATE_DIR` で Rust UI と Python CLI 共通の DB ディレクトリを変更できます。SQLite/WAL、run ごとの結果とログ、handoff/notification Markdown は Git 管理対象外にします。</p>
+<p>既定 `C:\devin\.devin\task-queue`。`KASUGAI_DEVIN_STATE_DIR` で登録repo設定とhandoff/runログのディレクトリを変更できます。課題データは各repoのRESULTSに保存し、queue.sqlite3 は使いません。`repositories.json` は登録repoと処理許可の設定です。</p>
     <h2>DEV mode / 単一起動</h2>
     <p>debug build (`cargo run`)、`KASUGAI_DEVIN_MODE=dev`、または `--dev` で DEV mode になります。通常版と同じ named mutex を用いるため別ポートは不要です。DEV は通常版を正常終了して引き継げますが、通常版は稼働中の DEV を置き換えません。</p>
     <h2>定期監視</h2>

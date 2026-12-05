@@ -9,7 +9,7 @@
     <h2>全スキルを毎回起動しない</h2>
     <p>対象ファイル・AGENTS の必須検証ルール・skill trigger から必要な skill だけ発動します。大きな全体監査では Canvas の `canvas-verify` のような統合スキルを使います。長い corpus/Playwright/QGIS 実機検証を同時に走らせず、軽量チェックを先に実施します。</p>
     <h2>RESULTS と queue</h2>
-    <p>repo ごとの `.devin/RESULTS.md` が課題・標準状態・完了の正本です。SQLite は横断優先順位/claim/実行履歴を扱う projection、`ORCHESTRATION_STATE.md` は新しいメイン AI session 用の要約です。EXE は複数 repo の RESULTS を一画面へ集約し、既存 skill が実行します。</p>
+<p>repo ごとの `.devin/RESULTS.md` が課題・状態・会話・run/試行・通知・完了の唯一の正本です。SQLite はプロセス内の再構成可能な一時projection、`ORCHESTRATION_STATE.md` は新しいメイン AI session 用の補助要約です。EXE は複数repoのRESULTSを一画面へ集約し、既存skillが実行します。</p>
     <h2>統合スキルの正本</h2>
     <p>この repo の `.devin/skills/` に integration 版を置きます。既存のグローバル skill は直接上書きしません。専門 skill は対象プロジェクトの最新本文を読み、コピーして陳腐化させない方針です。</p>
     <p>詳細: <a href="../skills-integration.md">skills-integration.md</a></p>

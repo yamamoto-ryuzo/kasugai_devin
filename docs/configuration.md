@@ -20,7 +20,7 @@ python -m task_queue init-config C:\devin\.devin\kasugai-devin.config.json
 
 | Key | Default | 用途 |
 |---|---:|---|
-| `stateDir` | `C:/devin/.devin/task-queue` | SQLite・状態 MD・run ログ |
+| `stateDir` | `C:/devin/.devin/task-queue` | repo registry・handoff・run ログ (課題状態は保存しない) |
 | `devinExe` | Devin Terminal の exe | ACP を明示利用する場合 |
 | `maxConcurrentTasks` | `1` | 将来の UI/worker 制限。現在の runner は常に1件 |
 | `heartbeatTimeoutSec` | `1200` | stalled 判定 |
@@ -37,7 +37,7 @@ python -m task_queue init-config C:\devin\.devin\kasugai-devin.config.json
 |---|---|
 | `add` | 課題追加 (`--inbox` で整理待ちにできる) |
 | `list` / `status` / `next` | 一覧と優先順位確認 |
-| `import-results` | RESULTS.md を横断scheduler projectionへ同期 |
+| `import-results` | RESULTS.md を読み直し、プロセス内の一時 projection を再構成 |
 | `sync-github` | `devin-ready` Issue を手動取込 |
 | `report-github-result` | RESULTS で完了したIssue課題の結果コメント (Issueは閉じない) |
 | `claim-next` | メイン AI 用に1件を排他的に確保 |

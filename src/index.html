@@ -86,7 +86,7 @@
             <article class="help-card"><span>01 / INTAKE</span><h3>課題を登録する</h3><p>左欄で repo を登録・選択すると RESULTS を自動取込します。repo ごとに処理許可を切り替えられます。</p></article>
             <article class="help-card"><span>02 / ORDER</span><h3>次の課題を進める</h3><p>「概要」で選択リポジトリの次候補を確認します。実際の取得と実装はメイン AI のオーケストレーション skill が行い、課題は既定で1件ずつ進みます。</p></article>
             <article class="help-card"><span>03 / NEEDS USER</span><h3>確認待ちに対応する</h3><p>「確認待ち」の下にある「通知」と「判断待ちの課題」を確認します。課題を展開して同じチャットに返信し、「回答して課題を再開」で次のメイン AI 処理へ戻します。</p></article>
-            <article class="help-card"><span>04 / RECOVERY</span><h3>止まった作業を引き継ぐ</h3><p>状態は SQLite と `ORCHESTRATION_STATE.md` に保存されます。新しいセッションは `.devin/RESULTS.md` と handoff から再開できます。</p></article>
+            <article class="help-card"><span>04 / RECOVERY</span><h3>止まった作業を引き継ぐ</h3><p>課題・状態・会話・実行履歴は各repoの `.devin/RESULTS.md` が唯一の正本です。`ORCHESTRATION_STATE.md` は次の手順やコンテキストを補助し、queue.sqlite3 は使用しません。</p></article>
           </div>
           <section class="github-docs-card" aria-labelledby="github-docs-heading">
             <p class="eyebrow">GITHUB DOCS</p><h3 id="github-docs-heading">GitHub ドキュメント接続</h3>

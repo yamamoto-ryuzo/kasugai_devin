@@ -97,12 +97,7 @@ def report_completed_result(store: TaskStore, task_id: str) -> dict[str, str | b
     if not shutil.which("gh"):
         raise RuntimeError("gh CLI が見つかりません")
 
-    row = store.conn.execute(
-        """SELECT run_id,summary FROM runs
-           WHERE task_id=? AND status='completed'
-           ORDER BY finished_at DESC LIMIT 1""",
-        (task_id,),
-    ).fetchone()
+    row = store.latest_completed_run(task_id)
     summary = str(row["summary"] if row else "").strip()
     if not summary:
         raise ValueError("GitHub へ報告する完了要約がありません")

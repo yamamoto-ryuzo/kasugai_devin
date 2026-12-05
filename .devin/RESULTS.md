@@ -3,9 +3,12 @@
 最終更新: 2026-12-05 / 更新者: KASUGAI Devin Tauri 移行・検証セッション
 
 ## 未完了の課題
+- [ ] [origin:verification] [severity:major] commit `863f55d` の更新後にWebView2でRESULTS集約・更新・状態書戻しを操作確認する
+  - 状況: needs_user
+  - メモ: Rust 7件、Python/docs 22件、Release build、JS syntax、security hooksは成功。既存DEVアプリ PID 7432 (`src-tauri/target/debug/kasugai-devin.exe`, 起動 2026-12-05 13:56:49) が稼働中で、今回の更新を再起動後に読み込む保証がない。ユーザー稼働中のEXEを停止/置換せずUIAは保留した。停止・再起動の許可後に repo 全件取込、手動更新、追加/状態変更/RESULTS書戻しを操作確認する。
 - [ ] [origin:user] [severity:none] [priority:-100] Tauri にヘルプ画面を追加し、GitHub Docs と接続して表示する
   - 状況: running
-  - メモ: run `R-1796444955291-1`。共有 DB では running ですが session_id / pid / prompt_path は空で、Devin Session 実行を確認できません。owner/repo 指定も未回答です。キュー表示と Devin 実行状態の区別が必要。
+  - メモ: ヘルプ画面自体は実装済み (下の完了記録参照)。関連run `R-1796444955291-1` が共有 DB で running のままですが session_id / pid / prompt_path は空で、Devin Session 実行を確認できません。owner/repo 指定も未回答です。課題実装ではなく、キューrun所有権とGitHub Docs接続先の判断が残っています。停止・再投入しないこと。
 - [ ] [origin:verification] [severity:major] Tauri UI と ACP 実行を接続し、実 Devin session で承認・完了・needs_user・切断復帰を E2E 検証する
   - 状況: ready
   - メモ: Rust + Tauri EXE と Python CLI はできているが、EXE は Devin Sessions 一覧/既存チャットを直接制御しない。メイン AI が skill で共有キューを取得する方式。実 ACP 作業は認証・承認・実課題の作業影響を伴うため未実施。ユーザーが直接 ACP 制御を希望する場合は明示承認後に `docs/acp-integration.md` から実セッション E2E を行い、許可 UI は自動承認しない。
@@ -17,7 +20,7 @@
   - メモ: 共有 DB で ready に変更されていますが、インストーラー方式・署名方針は未決です。実行前に要件を確認してください。
 - [ ] [origin:verification] [severity:major] Tauri UI に GitHub Issue 同期を追加する
   - 状況: ready
-  - メモ: `sync-github` は `gh` CLI と `devin-ready` を入口条件にするが、課題はまず対象 repo の `.devin/RESULTS.md` に追記してからローカルキューへ取り込む。GitHub は外部課題/結果台帳で、処理状態を直接制御しない。完了報告は結果のみ。`git remote -v` は空で対象 owner/repo が未指定のため、外部 API 接続と結果送信は保留。
+  - メモ: `sync-github` のRESULTS stagingと、mapping一致時に結果コメントのみを送る `report-github-result` は実装済み。残りはGUIからのIssue staging/owner-repo mappingと実API確認。`git remote -v` は空で対象 mapping が未指定のため、外部APIは呼び出さない。
 
 ## 完了した課題
 - [x] 各repoのRESULTS.mdを課題台帳の正本にし、EXEで一元管理しつつ既存スキル実行へ同期する — 検証: Rust 7件、Python/docs 22件、`node --check src/app.js`、Release build、pre-commit security hooks成功。GitHub結果報告はmockで冪等性を確認し、実APIはmapping未確定のため呼び出さず。実行中の既存DEVアプリはユーザー稼働を尊重して停止/再起動せず、WebView2再確認は未実施 (2026-12-05)
@@ -35,8 +38,9 @@
 - [x] Tauri UI を安定した id のフォーム/操作に統一し、JavaScript prompt を HTML dialog に置換 — 検証: UI DOM test と WebView2 UI Automation 成功 (2026-12-05)
 - [x] Tauri UI に RESULTS import と通知一覧/既読操作を追加 — 検証: Rust parser/upsert test、WebView2 UIA import→needs_user→既読 round-trip、release build 成功 (2026-12-05)
 - [x] DEV/通常版を同一 mutex で単一起動にし、DEV 優先 takeover と赤い DEV badge を追加 — 検証: WebView2 UIA normal→DEV切替、DEV中の通常起動拒否、marker/process cleanup、TCP listenerなし (2026-12-05)
-- [x] 会話全体の完了確認を実施 — ユーザー指示の実装項目は完了・検証済み。queue に ready/running はなく、4件の needs_user は認証・永続設定・配布方針・GitHub repo 指定の人手判断待ちとして維持 (<2026-12-05>)
+- [x] 旧セッション時点の完了確認を実施 — 当時の queue snapshot のみを記録。現在の共有 queue に `R-1796444955291-1` が残るため「ready/runningなし」とは扱わない。現在の曖昧runと人手判断は上記未完了項目に維持 (2026-12-05)
 - [x] メイン画面を左サイドバーとタブで整理し、「確認待ち」を通知/判断待ち課題に分割 — 検証: WebView2 UIA で4画面切替、Python 15件、pre-commit、docs検査成功 (<2026-12-05>)
 - [x] Tauri に基本操作の「ヘルプ」画面を追加 — 検証: WebView2 UIA でヘルプ本文と GitHub Docs 未接続状態の表示を確認。GitHub repository 未指定のため外部 DOCS 接続は needs_user (<2026-12-05>)
 - [x] 判断待ち課題の経緯を展開表示し、チャット返信・返信後の再開を追加 — 検証: temporary SQLite DB の WebView2 UIA で詳細/メモ/通知、追記返信、再開を確認。Rust 6件・Python/docs 16件、security hooks 成功 (<2026-12-05>)
 - [x] リポジトリ名を `kasugai_devin` に確定し、ローカル Git を初期化 — 検証: `git status` で作業ツリーを確認 (2026-12-05)
+- [x] 会話全体の主要指示を照合 — ユーザー/検証課題の優先順と逐次低負荷処理、既存skillを実行主体にすること、EXEによるrepo単位の一元管理、停止/コンテキストoverflowのhandoff、判断待ち通知と独立課題の継続、Tauri/DEV単一起動と画面・表示ルール、RESULTS自動取込、GitHubのRESULTS経由/完了結果のみ報告、MermaidとHTMLマニュアルを各完了記録・上記未完了課題と照合。テスト/Release build/security hooks成功。WebView2再操作のみ稼働中EXEの停止許可待ち (2026-12-05)

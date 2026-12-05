@@ -15,6 +15,7 @@
 - 起動時は登録 repo の RESULTS を集約同期し、手動更新も同じ経路で再同期する。
 - 今回の実装: Python/Rust パーサーで標準状態・完了行を同期し、Tauri/CLIの追加・状態変更・完了をRESULTSへ書き戻す。GitHub報告は明示コマンドで冪等。
 - 今回の検証: Rust 7件、Python/docs 22件、`node --check src/app.js`、release build、pre-commit security hooks成功。GitHub報告APIはmockだけで未呼出。DEV EXEは既に稼働中のため停止/再起動しておらず、変更後のWebView2 UIAは未実施。
+- 未完了の検証: `.devin/RESULTS.md` に `needs_user` として記録。PID 7432 のDEV EXEを停止/再起動する許可後、commit `863f55d` のWebView2操作を確認する。許可前は既存アプリを触らない。
 - 人の判断は維持: GitHub owner/repo mappingと `R-1796444955291-1`（session/PID/prompt metadataなし）の処理は変更しない。
 
 ## 直近の構成

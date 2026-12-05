@@ -42,3 +42,10 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 - WebView2 UIA confirmed the current screen shows `0 回答待ち` in the queue and `判断待ち課題、0件` in navigation. Full-width table measured 1646px with the issue column at 610px on the test display.
 - Verification: `cargo fmt --all -- --check`, 6 Rust tests, 20 Python tests, 8 docs tests, `node --check src/app.js`, release build, `git diff --check`, and all pre-commit security hooks passed.
 - Shared queue at handoff: 4 ready, 1 running, 6 done, 0 needs_user, 0 unread. `R-d815c6faea9d` (Overview) was finalized and repository-control task `results-b825c8946f7f` was marked done after verification. `R-1796444955291-1` remains running with blank `session_id`, `pid`, and prompt path. It is not verified as a Devin Session and needs user direction before requeue/interruption.
+
+## 2026-12-05 — RESULTS-ledger verification
+
+- Commit `863f55d` makes each repository `.devin/RESULTS.md` authoritative for issue existence, standard state, and completion; the EXE aggregates repositories while SQLite remains the scheduling/runtime projection.
+- Verification confirmed 7 Rust tests, 22 Python/docs tests, release build, JavaScript syntax check, and pre-commit security hooks pass. The GitHub result-comment path was tested with mocked `gh` responses; no external GitHub API was called.
+- Post-commit audit found the existing DEV process PID 7432 still running. The updated WebView2 behavior has not been interaction-tested because replacing or stopping the user-requested running app requires explicit approval. This remains a `needs_user` follow-up in `.devin/RESULTS.md`.
+- Existing human decisions (GitHub owner/repo mapping, ambiguous run `R-1796444955291-1`, ACP E2E, Task Scheduler, and NSIS/signing) remain open and were not modified.

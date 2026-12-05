@@ -20,6 +20,8 @@ python -m task_queue --help</pre>
     </tbody></table></div>
     <h2>State directory</h2>
     <p>既定 `C:\devin\.devin\task-queue`。`KASUGAI_DEVIN_STATE_DIR` で Rust UI と Python CLI 共通の DB ディレクトリを変更できます。SQLite/WAL、run ごとの結果とログ、handoff/notification Markdown は Git 管理対象外にします。</p>
+    <h2>DEV mode / 単一起動</h2>
+    <p>debug build (`cargo run`)、`KASUGAI_DEVIN_MODE=dev`、または `--dev` で DEV mode になります。通常版と同じ named mutex を用いるため別ポートは不要です。DEV は通常版を正常終了して引き継げますが、通常版は稼働中の DEV を置き換えません。</p>
     <h2>定期監視</h2>
     <p>`watch-loop --interval 60` は監視専用です。Windows Task Scheduler の起動アクションに `scripts\watchdog.cmd` を指定できます。アプリ全体を auto-run する設定ではなく、監視プロセスが停止した場合の再起動も Task Scheduler 側で設定します。</p>
     <p>設定詳細: <a href="../configuration.md">configuration.md</a></p>

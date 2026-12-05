@@ -28,4 +28,5 @@
 - [x] 課題登録ダイアログが非同期保存後に閉じない問題を修正 — 検証: `event.currentTarget` を await 前に保存し、WebView2 UI Automation で追加→claim→完了フローを確認 (2026-12-05)
 - [x] Tauri UI を安定した id のフォーム/操作に統一し、JavaScript prompt を HTML dialog に置換 — 検証: UI DOM test と WebView2 UI Automation 成功 (2026-12-05)
 - [x] Tauri UI に RESULTS import と通知一覧/既読操作を追加 — 検証: Rust parser/upsert test、WebView2 UIA import→needs_user→既読 round-trip、release build 成功 (2026-12-05)
+- [x] DEV/通常版を同一 mutex で単一起動にし、DEV 優先 takeover と赤い DEV badge を追加 — 検証: WebView2 UIA normal→DEV切替、DEV中の通常起動拒否、marker/process cleanup、TCP listenerなし (2026-12-05)
 - [x] リポジトリ名を `kasugai_devin` に確定し、ローカル Git を初期化 — 検証: `git status` で作業ツリーを確認 (2026-12-05)

@@ -9,6 +9,9 @@ button:hover{border-color:var(--blue);color:var(--blue)}
 .topbar{height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 34px;border-bottom:1px solid var(--line);background:#fff}
 .topbar>div{display:flex;align-items:center;gap:12px}
 .topbar strong,.topbar small{display:block}
+.brand-title{display:flex;align-items:center;gap:8px}
+.dev-badge[hidden]{display:none}
+.dev-badge{display:inline-block;padding:1px 7px;border-radius:4px;background:#c7362f;color:#fff;font-size:12px;font-weight:800;letter-spacing:.08em;line-height:1.6}
 .topbar small,.eyebrow{font-size:12px;letter-spacing:.12em;color:var(--muted)}
 .topbar strong{font-size:16px}
 .mark{width:36px;height:36px;display:grid;place-items:center;background:#e7f1f4;color:#165f79;border-radius:9px;font-weight:800}

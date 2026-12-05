@@ -19,6 +19,10 @@ function severityLabel(task) {
   return task.severity === "none" ? "—" : task.severity;
 }
 
+invoke("app_mode").then((mode) => {
+  $("dev-badge").hidden = mode !== "DEV";
+}).catch((error) => toast(String(error)));
+
 async function refresh() {
   currentTasks = await invoke("list_tasks");
   const tbody = $("tasks");

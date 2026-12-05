@@ -70,6 +70,8 @@ python -m task_queue watch-loop --interval 60
 
 メイン UI は `src-tauri/` の Rust + Tauri v2、画面描画は Windows WebView2 です。タスク操作は Tauri IPC から Rust コマンドを呼び、Python CLI と同じ SQLite (`KASUGAI_DEVIN_STATE_DIR`、既定 `C:\devin\.devin\task-queue`) を使います。Tauri UI はローカル RESULTS import と未読通知の表示/既読化にも対応します。GitHub Issue 同期は既存 Python CLI の明示コマンドを使います。
 
+DEV 起動は `cargo run` または `KASUGAI_DEVIN_MODE=dev` で判定し、タイトル横に赤い `DEV` badge を表示します。DEV / 通常版は同一 Windows named mutex で単一起動です。通常版の起動中に DEV を起動すると通常版を正常終了して DEV が引き継ぎ、DEV 起動中に通常版を起動しても DEV は置き換わりません。Tauri は TCP listener を持たないため、ポートではなく同じ instance identity と SQLite state を共有します。
+
 アプリは HTTP サーバーを起動せず、TCP 待受ポートを持ちません。Tauri の内蔵 WebView2 IPC を使うため、終了時に解放するポート自体がありません。将来追加する ACP/補助プロセスは EXE が起動した子だけを終了時に停止します。**ポート番号から無関係な他アプリを強制終了することはしません。**
 
 `cargo build --release` は Rust EXE を生成します。NSIS インストーラー・自動更新バンドル・アイコンの最終デザインは別途配布工程です。旧 Tkinter GUI は試作であり、通常利用には Tauri UI を使います。

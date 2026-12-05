@@ -64,6 +64,11 @@ class DocsTest(unittest.TestCase):
             with self.subTest(control=control):
                 self.assertRegex(control, r"\bid=")
 
+    def test_dev_badge_is_hidden_in_normal_mode(self):
+        source = (ROOT / "src" / "app.css").read_text(encoding="utf-8")
+        self.assertRegex(source, r"\.dev-badge\[hidden\]\s*\{\s*display:\s*none")
+        self.assertRegex(source, r"\.dev-badge\s*\{[^}]*background:\s*#c7362f")
+
 
 if __name__ == "__main__":
     unittest.main()

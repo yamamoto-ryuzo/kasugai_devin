@@ -7,6 +7,7 @@
     <h2>Tauri GUI を起動</h2>
     <pre>cd C:\devin\kasugai_devin\src-tauri
 cargo run</pre>
+    <p>開発モードではタイトル横に赤い <strong>DEV</strong> badge が表示されます。DEV は debug build または <code>KASUGAI_DEVIN_MODE=dev</code> / <code>--dev</code> で判定します。通常版が起動中に DEV を起動すると通常版を正常終了して DEV が引き継ぎます。DEV 起動中に通常版を重ねて起動した場合は、新しい通常版だけが終了します。</p>
     <p>一覧、課題追加、次候補の原子的 claim、判断待ち整理、未完了項目の RESULTS.md 取込、通知の表示/既読化ができます。Tauri は Python CLI と同じ SQLite ファイルを使います。GitHub Issue 同期は認証を伴うため、現時点では Python CLI の明示コマンドで実行します。</p>
     <h2>RESULTS 取込と通知</h2>
     <ol><li>「RESULTS 取込」を選択。</li><li>`RESULTS.md` と対象リポジトリの絶対パスを入力して取込。</li><li>未完了チェックボックスだけが取り込まれ、再取込でも needs_user / deferred 状態は維持されます。</li><li>「確認待ち」のメッセージを読み、確認後に「確認済み」を押します。</li></ol>
@@ -16,6 +17,6 @@ cargo run</pre>
     <p>生成先は <code>src-tauri\target\release\kasugai-devin.exe</code>。NSIS インストーラーと自動更新バンドルはまだ検証していません。</p>
     <h2>ACP を使う場合</h2>
     <p>ACP は Devin を常時起動する仕組みではありません。現時点では Python CLI から明示的に <code>python -m task_queue run-one --execute</code> を指定する開発経路です。Tauri UI から ACP を起動する操作はまだありません。</p>
-    <div class="callout"><strong>終了とポート:</strong> Tauri UI は HTTP サーバーを持たず、localhost の TCP 待受ポートを開きません。WebView2 は Tauri IPC を使います。終了時に EXE が起動した管理対象 process があれば停止しますが、ポート番号だけを頼りに他アプリを kill しません。</div>
+    <div class="callout"><strong>単一起動とポート:</strong> DEV / 通常版は同じ Windows named mutex と共有 SQLite を使い、同時起動しません。Tauri UI は HTTP サーバーを持たず、localhost の TCP 待受ポートを開きません。WebView2 は Tauri IPC を使います。終了時に EXE が起動した管理対象 process があれば停止しますが、ポート番号だけを頼りに他アプリを kill しません。</div>
   </article>
 </main></div></body></html>

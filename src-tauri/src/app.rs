@@ -14,6 +14,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
+    time::Duration,
 };
 use tauri::{Manager, RunEvent, State};
 
@@ -22,9 +23,210 @@ static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 struct AppState {
     db: Mutex<Connection>,
     db_path: PathBuf,
+    app_mode: String,
 }
 
 type ManagedChildren = Arc<Mutex<Vec<Child>>>;
+
+fn is_dev_mode(debug_build: bool, env_mode: Option<&str>, args: &[String]) -> bool {
+    debug_build
+        || env_mode.is_some_and(|mode| mode.trim().eq_ignore_ascii_case("dev"))
+        || args.iter().any(|arg| arg == "--dev")
+}
+
+fn current_app_mode() -> String {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if is_dev_mode(
+        cfg!(debug_assertions),
+        std::env::var("KASUGAI_DEVIN_MODE").ok().as_deref(),
+        &args,
+    ) {
+        "DEV".to_string()
+    } else {
+        "NORMAL".to_string()
+    }
+}
+
+fn instance_marker_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("KASUGAI Devin")
+        .join("instance-mode.txt")
+}
+
+#[cfg(windows)]
+mod instance_guard {
+    use super::{fs, instance_marker_path, Duration};
+    use std::{ffi::c_void, path::PathBuf, ptr, thread};
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_ABANDONED: u32 = 0x80;
+    const WM_CLOSE: u32 = 0x0010;
+    const SMTO_ABORTIFHUNG: u32 = 0x0002;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(
+            attributes: *mut c_void,
+            initial_owner: i32,
+            name: *const u16,
+        ) -> *mut c_void;
+        fn GetLastError() -> u32;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn ReleaseMutex(handle: *mut c_void) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn SendMessageTimeoutW(
+            window: *mut c_void,
+            message: u32,
+            wparam: usize,
+            lparam: isize,
+            flags: u32,
+            timeout: u32,
+            result: *mut usize,
+        ) -> isize;
+    }
+
+    pub struct InstanceGuard {
+        handle: usize,
+        marker: PathBuf,
+        pid: u32,
+    }
+
+    impl InstanceGuard {
+        fn release(&mut self) {
+            if self.handle == 0 {
+                return;
+            }
+            if fs::read_to_string(&self.marker).is_ok_and(|contents| {
+                contents
+                    .lines()
+                    .any(|line| line == format!("pid={}", self.pid))
+            }) {
+                let _ = fs::remove_file(&self.marker);
+            }
+            unsafe {
+                let handle = self.handle as *mut c_void;
+                let _ = ReleaseMutex(handle);
+                let _ = CloseHandle(handle);
+            }
+            self.handle = 0;
+        }
+    }
+
+    impl Drop for InstanceGuard {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn write_marker(path: &PathBuf, mode: &str, pid: u32) -> bool {
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+        fs::write(path, format!("mode={mode}\npid={pid}\n")).is_ok()
+    }
+
+    fn existing_mode(path: &PathBuf) -> Option<String> {
+        fs::read_to_string(path)
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("mode=").map(str::to_string))
+    }
+
+    fn request_normal_instance_close() -> bool {
+        let title = wide("KASUGAI Devin");
+        for _ in 0..30 {
+            let window = unsafe { FindWindowW(ptr::null(), title.as_ptr()) };
+            if !window.is_null() {
+                let mut result = 0usize;
+                return unsafe {
+                    SendMessageTimeoutW(window, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 3000, &mut result)
+                        != 0
+                };
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    pub fn acquire(mode: &str) -> Option<InstanceGuard> {
+        let name = wide("Local\\KasugaiDevin.SingleInstance");
+        let handle = unsafe { CreateMutexW(ptr::null_mut(), 1, name.as_ptr()) };
+        if handle.is_null() {
+            return None;
+        }
+        let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        let marker = instance_marker_path();
+        let pid = std::process::id();
+        if !already_exists {
+            if !write_marker(&marker, mode, pid) {
+                unsafe {
+                    let _ = ReleaseMutex(handle);
+                    let _ = CloseHandle(handle);
+                }
+                return None;
+            }
+            return Some(InstanceGuard {
+                handle: handle as usize,
+                marker,
+                pid,
+            });
+        }
+
+        if mode != "DEV" || existing_mode(&marker).as_deref() != Some("NORMAL") {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return None;
+        }
+        if !request_normal_instance_close() {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return None;
+        }
+        let waited = unsafe { WaitForSingleObject(handle, 15_000) };
+        if waited != WAIT_OBJECT_0 && waited != WAIT_ABANDONED {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return None;
+        }
+        if !write_marker(&marker, mode, pid) {
+            unsafe {
+                let _ = ReleaseMutex(handle);
+                let _ = CloseHandle(handle);
+            }
+            return None;
+        }
+        Some(InstanceGuard {
+            handle: handle as usize,
+            marker,
+            pid,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+mod instance_guard {
+    pub struct InstanceGuard;
+    pub fn acquire(_mode: &str) -> Option<InstanceGuard> {
+        Some(InstanceGuard)
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -705,6 +907,11 @@ fn db_location(state: State<'_, AppState>) -> String {
     state.db_path.to_string_lossy().into_owned()
 }
 
+#[tauri::command]
+fn app_mode(state: State<'_, AppState>) -> String {
+    state.app_mode.clone()
+}
+
 fn stop_managed_children(children: &ManagedChildren) {
     if let Ok(mut children) = children.lock() {
         for child in children.iter_mut() {
@@ -716,15 +923,24 @@ fn stop_managed_children(children: &ManagedChildren) {
 }
 
 fn main() {
+    let mode = current_app_mode();
+    let instance_guard = match instance_guard::acquire(&mode) {
+        Some(guard) => guard,
+        None => return,
+    };
+    let instance = Arc::new(Mutex::new(Some(instance_guard)));
+    let exit_instance = Arc::clone(&instance);
     let managed_children: ManagedChildren = Arc::new(Mutex::new(Vec::new()));
     let cleanup = Arc::clone(&managed_children);
+    let state_mode = mode.clone();
     let app = tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let db_path = shared_state_dir().join("queue.sqlite3");
             let db = init_db(&db_path).map_err(std::io::Error::other)?;
             app.manage(AppState {
                 db: Mutex::new(db),
                 db_path,
+                app_mode: state_mode.clone(),
             });
             Ok(())
         })
@@ -739,15 +955,21 @@ fn main() {
             claim_next,
             heartbeat,
             finish_run,
-            db_location
+            db_location,
+            app_mode
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Tauri app");
 
-    app.run(move |_handle, event| {
-        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+    app.run(move |_handle, event| match event {
+        RunEvent::ExitRequested { .. } => stop_managed_children(&cleanup),
+        RunEvent::Exit => {
             stop_managed_children(&cleanup);
+            if let Ok(mut guard) = exit_instance.lock() {
+                guard.take();
+            }
         }
+        _ => {}
     });
 }
 
@@ -800,6 +1022,14 @@ mod tests {
         }
         drop(db);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn dev_mode_is_explicit_and_shared_across_builds() {
+        assert!(is_dev_mode(true, None, &[]));
+        assert!(is_dev_mode(false, Some("DEV"), &[]));
+        assert!(is_dev_mode(false, None, &["--dev".to_string()]));
+        assert!(!is_dev_mode(false, Some("normal"), &[]));
     }
 
     #[test]

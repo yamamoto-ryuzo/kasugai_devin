@@ -18,5 +18,6 @@
 - Final built EXE UIA smoke: add -> claim -> finish persisted one task as `done` and one run as `completed`; window closed normally and the process owned no TCP listener.
 - RESULTS/notification UI completion: Rust/Tauri imports unchecked items with stable IDs matching Python's SHA-256 scheme and preserves existing state/user_note. WebView2 UIA imported a temporary task, moved it to `needs_user`, marked its notification read, and SQLite confirmed both state transitions. Four Rust tests and 12 Python tests passed.
 - GitHub Issue UI synchronization was split into a `needs_user` follow-up: this worktree has no configured Git remote, so the target GitHub repository cannot be inferred safely. Existing Python `sync-github` remains available.
+- DEV/normal instance behavior: `Local\KasugaiDevin.SingleInstance` is shared across debug/release. DEV closes normal via WM_CLOSE and acquires the mutex; normal cannot replace DEV. `RunEvent::Exit` releases the mutex and removes its marker. WebView2 UIA verified both mode display and graceful ownership cleanup with no listener.
 
 Known verification gaps are tracked in `.devin/RESULTS.md`: ACP live session E2E, Task Scheduler registration, Tauri import/notifications UI, and NSIS installer.

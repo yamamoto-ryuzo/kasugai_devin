@@ -18,6 +18,8 @@
 ## Process / port lifecycle
 
 - Tauri UI は Tauri IPC を使い、ローカル TCP/HTTP listener を開かない。ポートを必要としない構成を維持する。
+- DEV / 通常の両モードは同じ Windows named mutex と SQLite state を使い、複数起動しない。通常起動中に DEV を起動した場合だけ通常ウィンドウへ `WM_CLOSE` を送り、DEV が mutex を引き継ぐ。DEV 起動中の通常起動は終了し、DEV を置き換えない。
+- DEV は `cargo run` / debug build、または `KASUGAI_DEVIN_MODE=dev` / `--dev` で判定し、タイトル横に赤い `DEV` badge を表示する。ポートは設けず、両モードで同一の Tauri IPC 経路を使う。
 - 終了時にはアプリが明示的に起動した管理対象 child process だけを停止する。
 - ポート番号を調べて無関係な別アプリを kill しない。別プロセスを導入する場合は ownership を保持し、終了 hook から cleanup する。
 

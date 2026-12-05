@@ -27,10 +27,10 @@
 
 ## Shared queue snapshot
 
-- ready: 0; running: 0; needs_user: 4; done: 2; blocked/deferred: 0; unread notifications: 4.
+- ready: 0; running: 0; needs_user: 4; done: 2; blocked/deferred: 0; unread notifications: 5.
 - No active runs. Latest user task `results-350ed5e0e06e` / run `R-3a2855d66c45` completed: shared single-instance identity, DEV priority, and title badge.
 - Previous run `R-8e648a1ca513` completed: Tauri RESULTS import and notification list/read flow.
-- Human decisions: ACP live E2E (`results-3e0b8392d419`), Task Scheduler registration (`results-7f111e58eeca`), NSIS/signing (`results-825c612f5db6`), GitHub target repo mapping (`results-a3f88b631838`).
+- Human decisions: ACP live E2E (`results-3e0b8392d419`), Task Scheduler registration (`results-7f111e58eeca`), NSIS/signing (`results-825c612f5db6`), GitHub repo creation/mapping (`results-a3f88b631838`).
 - Repo path for all queue records: `C:\devin\kasugai_devin`. No TCP listener is used.
 
 ## 次の課題

@@ -20,4 +20,4 @@
 - GitHub Issue UI synchronization was split into a `needs_user` follow-up: this worktree has no configured Git remote, so the target GitHub repository cannot be inferred safely. Existing Python `sync-github` remains available.
 - DEV/normal instance behavior: `Local\KasugaiDevin.SingleInstance` is shared across debug/release. DEV closes normal via WM_CLOSE and acquires the mutex; normal cannot replace DEV. `RunEvent::Exit` releases the mutex and removes its marker. WebView2 UIA verified both mode display and graceful ownership cleanup with no listener.
 
-Known verification gaps are tracked in `.devin/RESULTS.md`: ACP live session E2E, Task Scheduler registration, Tauri import/notifications UI, and NSIS installer.
+Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2E, Task Scheduler registration, NSIS/signing policy, and GitHub repo creation/mapping. Tauri RESULTS import/notifications and DEV-priority single-instance behavior are implemented and UIA-verified.

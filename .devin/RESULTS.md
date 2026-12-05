@@ -14,7 +14,7 @@
   - メモ: Rust release EXE はビルド済み。Tauri `bundle.active` は false。インストーラー配布は未依頼/未検証であり、WebView2 Runtime の配布方針・署名も決めていない。
 - [ ] [origin:verification] [severity:major] Tauri UI に GitHub Issue 同期を追加する
   - 状況: needs_user
-  - メモ: Python CLI の `sync-github` は `gh` CLI と `devin-ready` ラベルで同期済み。Tauri から呼ぶ認証方式・ローカル repo と GitHub repo の対応方法を決めていないため、資格情報を推測せず別課題に分離。
+  - メモ: Python CLI の `sync-github` は `gh` CLI と `devin-ready` ラベルで同期済み。`git remote -v` は空で、認証済み `yamamoto-ryuzo` の `gh repo list` にも `kasugai_devin` はない。GitHub repo の作成/指定と、Tauri の認証・repo mapping をユーザーが決めるまで保留。既存のローカル変更は commit `d8053e0` 済みだが、この repo の GitHub Issue は未作成。
 
 ## 完了した課題
 - [x] Rust + Tauri v2 + Cargo + WebView2 の Windows アプリ本体を追加 — 検証: `cargo test` 3件成功、`cargo build --release` 成功、実 EXE 起動・WM_CLOSE 正常終了を確認 (2026-12-05)
@@ -29,4 +29,5 @@
 - [x] Tauri UI を安定した id のフォーム/操作に統一し、JavaScript prompt を HTML dialog に置換 — 検証: UI DOM test と WebView2 UI Automation 成功 (2026-12-05)
 - [x] Tauri UI に RESULTS import と通知一覧/既読操作を追加 — 検証: Rust parser/upsert test、WebView2 UIA import→needs_user→既読 round-trip、release build 成功 (2026-12-05)
 - [x] DEV/通常版を同一 mutex で単一起動にし、DEV 優先 takeover と赤い DEV badge を追加 — 検証: WebView2 UIA normal→DEV切替、DEV中の通常起動拒否、marker/process cleanup、TCP listenerなし (2026-12-05)
+- [x] 会話全体の完了確認を実施 — ユーザー指示の実装項目は完了・検証済み。queue に ready/running はなく、4件の needs_user は認証・永続設定・配布方針・GitHub repo 指定の人手判断待ちとして維持 (<2026-12-05>)
 - [x] リポジトリ名を `kasugai_devin` に確定し、ローカル Git を初期化 — 検証: `git status` で作業ツリーを確認 (2026-12-05)

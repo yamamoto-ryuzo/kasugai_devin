@@ -55,3 +55,11 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 - Replaced persistent task storage with process-local SQLite projections in Python and Rust/Tauri. Registered repositories are reloaded from `.devin/RESULTS.md`; `repositories.json` stores only repo registration/processing configuration. Existing queue databases were neither read, changed, nor deleted.
 - Persisted task IDs, state, attempts/errors, run metadata, notifications, user replies, and GitHub report markers in each task's `Devin管理:` JSON; all updates write back to that repo's RESULTS. Updated orchestration skills, README, AGENTS, and user/technical docs.
 - Verification: Python/docs 23 tests, Rust 8 tests, release build, JS syntax, docs links/font scan, pre-commit security hooks, and isolated WebView2 UIA (import, history, reply, resume, notification read) passed. UIA process closed normally; its state directory contains only `repositories.json`, with no `queue.sqlite3`. GitHub APIs were not called.
+
+## 2026-12-05 — Verify completion, commit, and DEV launch
+
+- Re-read `.devin/RESULTS.md` and cross-checked the conversation's priority/low-load orchestration, skill execution, Tauri/WebView2 behavior, handoff, UI organization, GitHub-through-RESULTS flow, SSOT, commit, and DEV launch records.
+- Re-ran `cargo fmt --all -- --check`, `cargo test` (8 passed), `cargo build --release`, Python/docs tests (23 passed), `node --check src/app.js`, and `pre-commit run --all-files`; all passed.
+- Commit `17e880a` (`fix: make RESULTS the sole task source of truth`) exists. Worktree was clean after commit before this audit's RESULTS/handoff bookkeeping.
+- DEV debug EXE PID `26608` remains running with the DEV badge. Default state has no registered repositories, so the app opens to an empty repository list until one is added.
+- Remaining items are explicitly marked `needs_user`: GitHub Docs/Issue owner-repo mapping, real ACP E2E authorization, Task Scheduler registration choice, and installer/signing policy. No external API, live Devin session, or persistent scheduler task was started.

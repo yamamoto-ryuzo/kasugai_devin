@@ -2,6 +2,14 @@
 
 更新: 2026-12-05
 
+## 最新状態 (2026-12-05)
+
+- コード/マニュアル変更は commit `17e880a` (`fix: make RESULTS the sole task source of truth`) に記録済み。
+- 完了確認として Rust 8件、Python/docs 23件、release build、JS syntax、pre-commit security hooks を再実行し成功。
+- DEV debug EXE は PID `26608` で稼働中。UIAで赤いDEV badgeを確認。ユーザーの「開発版を起動」依頼を維持するため停止しない。
+- 既定 state directory に `repositories.json` がなく、現在の開発画面は未登録repoの状態。必要なrepoはGUIの「リポジトリ追加」から登録する。
+- RESULTSの未完了は人の判断待ちとして記録: GitHub owner/repo mapping、ACP実session E2E承認、Task Scheduler登録可否、installer/signing方針。
+
 ## このリポジトリの目的
 
 ユーザー課題を検証派生課題より先にし、検証課題は重大度順に処理する低負荷オーケストレーションを提供する。実装/検証の主役は main AI と既存の課題解決 skills。各 repo の `.devin/RESULTS.md` が課題・状態・会話・通知・実行履歴・完了の唯一の管理データSSOT。補助 EXE は登録済み repo の RESULTS を一画面へ集約する。

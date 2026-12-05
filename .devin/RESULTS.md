@@ -7,21 +7,23 @@
   - 状況: needs_user
   - ユーザー確認: UIは実装済み。GitHub Docsの参照先owner/repoが未指定のため、接続先の指定待ち。旧queue.sqlite3内の曖昧run記録は現在の状態として扱わない。
 - [ ] [origin:verification] [severity:major] Tauri UI と ACP 実行を接続し、実 Devin session で承認・完了・needs_user・切断復帰を E2E 検証する
-  - 状況: ready
-  - メモ: Rust + Tauri EXE と Python CLI はできているが、EXE は Devin Sessions 一覧/既存チャットを直接制御しない。メイン AI が skill で共有キューを取得する方式。実 ACP 作業は認証・承認・実課題の作業影響を伴うため未実施。ユーザーが直接 ACP 制御を希望する場合は明示承認後に `docs/acp-integration.md` から実セッション E2E を行い、許可 UI は自動承認しない。
+  - 状況: needs_user
+  - ユーザー確認: 実Devin sessionを使うACP E2Eの明示承認待ち。承認前にsessionを起動・操作せず、許可UIも自動承認しない。
 - [ ] [origin:verification] [severity:major] watchdog の定期起動を Windows Task Scheduler に登録するか決める
-  - 状況: ready
-  - メモ: `scripts/watchdog.cmd` と `watch-loop` は実装済み。ログオン時の常駐登録はユーザー環境へ永続的な自動起動設定を加えるため未実施。明示承認後に低頻度・監視専用で登録する。
+  - 状況: needs_user
+  - ユーザー確認: `scripts/watchdog.cmd` と `watch-loop` は実装済み。ユーザーログオン時の自動起動を登録するか、実行頻度と併せて判断待ち。承認前にTask Schedulerは変更しない。
 - [ ] [origin:verification] [severity:major] NSIS インストーラーと署名付き配布物を整備する
-  - 状況: ready
-  - メモ: 共有 DB で ready に変更されていますが、インストーラー方式・署名方針は未決です。実行前に要件を確認してください。
+  - 状況: needs_user
+  - ユーザー確認: インストーラー方式 (NSIS等) と署名方針 (未署名配布/署名証明書) の選択待ち。証明書や配布先は未指定。
 - [ ] [origin:verification] [severity:major] Tauri UI に GitHub Issue 同期を追加する
-  - 状況: ready
-  - メモ: `sync-github` のRESULTS stagingと、mapping一致時に結果コメントのみを送る `report-github-result` は実装済み。残りはGUIからのIssue staging/owner-repo mappingと実API確認。`git remote -v` は空で対象 mapping が未指定のため、外部APIは呼び出さない。
+  - 状況: needs_user
+  - ユーザー確認: CLIの `sync-github` によるRESULTS stagingと結果報告は実装済み。GUI stagingの対象owner/repo mappingが未指定で、実APIは未検証。対象mappingの指定待ち。
 
 ## 完了した課題
 - [x] 各repoのRESULTS.mdを課題・状態・会話・通知・run履歴・完了の唯一のSSOTに統一 — 検証: PythonとRust/Tauriは起動時にRESULTSを読込み、変更を同じファイルへ書戻す。queue.sqlite3を使わず、process-local DBはRESULTSから再構成する。Python 23件/Rust 8件、Release build、node check、docs link/font検査、pre-commit成功 (2026-12-05)
 - [x] RESULTS SSOT移行後のWebView2 UIAを実行 — 検証: isolated repoのneeds_user課題を読込み、会話と通知を表示、返信をDevin管理JSONへ追記し、再開でready/既読をRESULTSへ保存。アプリ正常終了、registry以外の永続状態/queue.sqlite3なし (2026-12-05)
+- [x] `.devin/RESULTS.md` の完了確認を実施 — 検証: user要求と既存課題を照合し、Rust 8件/Python 23件/release build/pre-commit/UIAを再確認。保留課題は判断理由と次のユーザー入力待ちとして記録 (2026-12-05)
+- [x] SSOT変更をcommitし、開発版を起動 — 検証: commit `17e880a`; debug EXE PID `26608` の稼働と `DEV` badge をUIAで確認。既定repositories.jsonは未登録のため空一覧 (2026-12-05)
 - [x] リポジトリ単位の処理許可/RESULTS自動取込、GitHub IssueのRESULTS経由、Mermaidフロー、全幅一覧を追加 — 検証: Rust 6件、Python 20件、docs 8件、pre-commit成功。WebView2 UIAでrepo selector/自動取込/全幅テーブルを確認。GitHub外部送信はowner/repo未指定のため未実施
 - [x] 概要を通知と分離し、判断待ち数を一覧/ナビ同一スナップショットで表示 — 検証: WebView2 UIAでqueue `0 回答待ち` とナビ `0件` を確認。RESULTS原文メモと現在state、状態変更ボタンをUIで区別し、並行refreshの古い描画を抑止
 - [x] Rust + Tauri v2 + Cargo + WebView2 の Windows アプリ本体を追加 — 検証: `cargo test` 3件成功、`cargo build --release` 成功、実 EXE 起動・WM_CLOSE 正常終了を確認 (2026-12-05)
@@ -41,4 +43,4 @@
 - [x] Tauri に基本操作の「ヘルプ」画面を追加 — 検証: WebView2 UIA でヘルプ本文と GitHub Docs 未接続状態の表示を確認。GitHub repository 未指定のため外部 DOCS 接続は needs_user (<2026-12-05>)
 - [x] 判断待ち課題の経緯を展開表示し、チャット返信・返信後の再開を追加 — 検証: temporary SQLite DB の WebView2 UIA で詳細/メモ/通知、追記返信、再開を確認。Rust 6件・Python/docs 16件、security hooks 成功 (<2026-12-05>)
 - [x] リポジトリ名を `kasugai_devin` に確定し、ローカル Git を初期化 — 検証: `git status` で作業ツリーを確認 (2026-12-05)
-- [x] 会話全体の主要指示を照合 — RESULTS SSOTへの統一、既存skillを実行主体にすること、EXEのrepo集約、状態/会話/通知の書戻し、GitHubの補助連携、優先順/逐次実行、handoff、docs整備と検証を各課題に反映。テスト/Release build/security hooks/WebView2 UIA成功 (2026-12-05)
+- [x] 会話全体の主要指示を照合 — ユーザー/検証課題の優先順位、skill実行主体、低負荷逐次処理、EXEのrepo単位集約、通知/判断待ち、handoff、DEV単一起動、白背景/薄青/12px docs、RESULTS SSOT、GitHubのRESULTS経由を完了記録と判断待ちに反映。commit `17e880a`、Rust/Python/release/pre-commit/WebView2 UIA成功 (2026-12-05)

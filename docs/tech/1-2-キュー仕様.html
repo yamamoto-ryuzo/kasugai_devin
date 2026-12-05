@@ -17,6 +17,9 @@ system</pre>
     <p>帯域内ソートは数値 priority 昇順、created_at 昇順、ID 昇順です。実装は `task_queue/models.py:priority_rank/sort_key` が正本。</p>
     <h2>状態遷移と依存</h2>
     <p>自動候補は `state=ready` かつ defer_until が期限内で、依存 task がすべて done の項目です。needs_user、blocked、deferred は別の ready 課題を妨げません。</p>
+    <h2>rate limit の延期と再開</h2>
+    <p><code>finish-run</code> / EXE→ACP実行の失敗文字列に <code>429</code>、<code>rate limit</code>、<code>Retry-After</code>、または日本語の再試行指示がある場合、<code>task_queue/rate_limit.py</code> が待機秒数を抽出します。課題は <code>state=ready</code> のまま <code>defer_until</code> に「待機秒数 + rateLimitBufferSec(既定600秒)」を持ち、期限まで <code>ready_candidates</code> / <code>eligible_tasks</code> から外れます。再開条件と元エラーは <code>Devin管理:</code> JSON の <code>defer_until</code> と <code>_rate_limit_retry</code> に保存され、Rust/Python双方のprojectionがRESULTS.mdから復元します。</p>
+    <p><code>resume-due</code> は期限が来た rate-limit 課題だけを確認します。通常の優先順位が先ならその課題を飛ばしません。<code>install-auto-resume</code> は Windows Task Scheduler に5分間隔(変更可)の確認を登録し、期限後に <code>resume-due --execute</code> を呼びます。</p>
     <h2>判断待ちの会話履歴</h2>
 <p>ユーザー返信・通知・run履歴・試行回数は課題行の `Devin管理:` JSON に保存し、起動時にメモリ内projectionを再構成します。Tauri/CLI の変更はRESULTSへ先に書戻します。外部サービス上にしかないチャット全文は復元しません。</p>
     <h2>リポジトリ単位の制御フロー</h2>

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -12,10 +13,19 @@ from .github_sync import report_completed_result, sync_repo
 from .handoff import write_handoff
 from .results_io import append_task_to_results, import_results, results_task_id
 from .runner import QueueLock, run_next_once, write_notifications_file
-from .scheduler import eligible_tasks, next_task, queue_summary
+from .scheduler import eligible_tasks, next_task, queue_summary, rate_limit_resume_candidate
 from .store import TaskStore
 from .models import Task, utcnow
 from .rate_limit import extract_wait_seconds
+from .devin_hooks import (
+    capture_user_prompt,
+    compact_print,
+    end_session_runs,
+    install_hooks,
+    install_user_hooks,
+    read_hook_payload,
+    stop_hook_result,
+)
 
 
 def open_store(cfg):
@@ -203,6 +213,91 @@ def cmd_run_one(args, cfg):
             print_json(result)
         finally:
             store.close()
+
+
+def cmd_resume_due(args, cfg):
+    """期限が来た rate-limit 再開候補だけを処理する。Task Scheduler からの実行を想定。"""
+    lock = QueueLock(state_dir(cfg) / "orchestrator.lock")
+    with lock:
+        store = open_store(cfg)
+        try:
+            candidate = rate_limit_resume_candidate(store)
+            if not candidate:
+                print_json({"status": "empty", "message": "自動再開待ちの課題はありません"})
+                return
+            due = any(task.id == candidate.id for task in eligible_tasks(store))
+            if not due:
+                print_json({
+                    "status": "waiting",
+                    "task": task_json(candidate),
+                    "defer_until": candidate.defer_until,
+                    "message": "再開時刻に達していません",
+                })
+                return
+            if not args.execute:
+                print_json({
+                    "status": "due",
+                    "task": task_json(candidate),
+                    "message": "再開時刻です。実行するには --execute を付けてください",
+                })
+                return
+            result = run_next_once(store, cfg, execute=True)
+            if result.get("task"):
+                result["task"] = task_json(result["task"])
+            for key in ("prompt", "handoff"):
+                if key in result:
+                    result[key] = str(result[key])
+            write_handoff(store, handoff_path(cfg), reason="after-rate-limit-resume")
+            print_json(result)
+        finally:
+            store.close()
+
+
+def cmd_install_auto_resume(args, cfg):
+    root = Path(__file__).resolve().parents[1]
+    state = state_dir(cfg)
+    state.mkdir(parents=True, exist_ok=True)
+    log_path = state / "auto-resume.log"
+    wrapper = state / "auto-resume.cmd"
+    config_arg = f' --config "{cfg["configPath"]}"' if cfg.get("configPath") else ""
+    wrapper.write_text(
+        "@echo off\r\n"
+        f'cd /d "{root}"\r\n'
+        f'"{sys.executable}" -m task_queue{config_arg} resume-due --execute >> "{log_path}" 2>&1\r\n',
+        encoding="utf-8",
+    )
+    schedule_command = [
+        "schtasks", "/Create", "/TN", args.task_name,
+        "/SC", "MINUTE", "/MO", str(args.interval), "/TR", f'"{wrapper}"', "/F",
+    ]
+    if args.print_only:
+        print_json({
+            "status": "prepared",
+            "wrapper": str(wrapper),
+            "log": str(log_path),
+            "schedule_command": schedule_command,
+            "message": "登録せず内容だけを表示しました",
+        })
+        return
+    try:
+        completed = subprocess.run(schedule_command, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        print_json({
+            "status": "error",
+            "wrapper": str(wrapper),
+            "error": str(exc),
+            "schedule_command": schedule_command,
+        })
+        return
+    print_json({
+        "status": "installed" if completed.returncode == 0 else "error",
+        "wrapper": str(wrapper),
+        "log": str(log_path),
+        "interval_minutes": args.interval,
+        "stdout": completed.stdout.strip(),
+        "stderr": completed.stderr.strip(),
+        "returncode": completed.returncode,
+    })
 
 
 def cmd_claim_next(args, cfg):
@@ -412,6 +507,43 @@ def cmd_gui(args, cfg):
     gui_main(args.config)
 
 
+def cmd_hook_user_prompt(args, cfg):
+    payload = read_hook_payload()
+    store = open_store(cfg)
+    try:
+        compact_print(capture_user_prompt(store, cfg, payload))
+    finally:
+        store.close()
+
+
+def cmd_hook_stop(args, cfg):
+    payload = read_hook_payload()
+    store = open_store(cfg)
+    try:
+        compact_print(stop_hook_result(store, cfg, payload))
+    finally:
+        store.close()
+
+
+def cmd_hook_session_end(args, cfg):
+    payload = read_hook_payload()
+    store = open_store(cfg)
+    try:
+        compact_print(end_session_runs(store, cfg, payload))
+    finally:
+        store.close()
+
+
+def cmd_install_hooks(args, cfg):
+    _ = cfg
+    print_json(install_hooks(args.repo))
+
+
+def cmd_install_user_hooks(args, cfg):
+    _ = (args, cfg)
+    print_json(install_user_hooks())
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="task_queue", description="KASUGAI Devin task orchestrator")
     p.add_argument("--config", help="config JSON path")
@@ -455,6 +587,16 @@ def build_parser():
     s.add_argument("--repo", required=True)
     s.set_defaults(func=cmd_import_results)
 
+    sub.add_parser("hook-user-prompt", help=argparse.SUPPRESS).set_defaults(func=cmd_hook_user_prompt)
+    sub.add_parser("hook-stop", help=argparse.SUPPRESS).set_defaults(func=cmd_hook_stop)
+    sub.add_parser("hook-session-end", help=argparse.SUPPRESS).set_defaults(func=cmd_hook_session_end)
+
+    s = sub.add_parser("install-hooks", help="Devin lifecycle hook を repo の .devin/hooks.v1.json に登録")
+    s.add_argument("repo")
+    s.set_defaults(func=cmd_install_hooks)
+
+    sub.add_parser("install-user-hooks", help="Devin lifecycle hook をユーザー設定へ登録し全 repo で有効化").set_defaults(func=cmd_install_user_hooks)
+
     s = sub.add_parser("sync-github")
     s.add_argument("--repo", default="")
     s.set_defaults(func=cmd_sync_github)
@@ -468,6 +610,16 @@ def build_parser():
     s = sub.add_parser("run-one")
     s.add_argument("--execute", action="store_true", help="ACP 経由で実際に実行(実験的)")
     s.set_defaults(func=cmd_run_one)
+
+    s = sub.add_parser("resume-due", help="期限が来た rate-limit 課題だけを再開")
+    s.add_argument("--execute", action="store_true", help="ACP 経由で実際に実行")
+    s.set_defaults(func=cmd_resume_due)
+
+    s = sub.add_parser("install-auto-resume", help="Windows Task Scheduler に自動再開確認を登録")
+    s.add_argument("--interval", type=int, default=5, help="確認間隔(分)")
+    s.add_argument("--task-name", default="KasugaiDevinAutoResume")
+    s.add_argument("--print-only", action="store_true", help="登録せず生成内容だけを表示")
+    s.set_defaults(func=cmd_install_auto_resume)
 
     sub.add_parser("claim-next", help="次の課題を main-AI 用に原子的に確保").set_defaults(func=cmd_claim_next)
 

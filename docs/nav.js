@@ -13,7 +13,8 @@
         { href: "use/1-3-メインAI運用.html", text: "1-3 メインAIの運用" },
         { href: "use/1-4-判断待ち.html", text: "1-4 判断待ち・通知" },
         { href: "use/1-5-引き継ぎ.html", text: "1-5 停止後の再開" },
-        { href: "use/1-6-GUIとACP.html", text: "1-6 GUI / EXE / ACP" }
+        { href: "use/1-6-GUIとACP.html", text: "1-6 GUI / EXE / ACP" },
+        { href: "use/1-7-自動再開.html", text: "1-7 利用上限後の自動再開" }
       ]
     },
     {

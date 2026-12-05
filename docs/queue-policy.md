@@ -85,7 +85,14 @@ python -m task_queue ready TASK-ID --note "ユーザー回答: ..."
 - RESULTS.md は repo + 課題タイトルの SHA-256 ID で同じ行の二重取込を防ぐ。
 - `depends_on` の全課題が `done` でない場合は実行しない。
 - 中断や失敗の自動再試行は既定2回まで。上限後は `blocked` として人に知らせる。
+- rate limit / 利用上限は即時再試行しない。待機秒数を error / `Retry-After` / `--retry-after-seconds` から読み取り、`rateLimitBufferSec`(既定600秒)を足した `defer_until` まで `ready` のまま候補外にする。期限後は優先順位に従って `resume-due` または通常スケジューラで再開する。
 - ユーザー判断待ちは再試行回数を消費しない。
+
+## rate limit / 利用上限の延期
+
+待機指示を含む失敗は、`Devin管理:` JSON に `defer_until` と `_rate_limit_retry` を保存します。`defer_until` は「提供者が指定した待機時間 + 予備10分」です。RESULTS.md が正本なので、Rust GUI と Python CLI はどちらもこの時刻を読み、期限前の課題を実行候補から外します。
+
+`python -m task_queue resume-due` は期限が来ているかを確認し、`--execute` 付きなら ACP 実行を試します。Windows では `python -m task_queue install-auto-resume --interval 5` が5分ごとの Task Scheduler 項目を登録します。通常の ready 課題が優先順位で先にある場合は、rate-limit 課題だけを割り込ませません。
 
 ## Issue 運用
 

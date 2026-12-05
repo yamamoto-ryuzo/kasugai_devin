@@ -10,6 +10,9 @@
     <p>対象ファイル・AGENTS の必須検証ルール・skill trigger から必要な skill だけ発動します。大きな全体監査では Canvas の `canvas-verify` のような統合スキルを使います。長い corpus/Playwright/QGIS 実機検証を同時に走らせず、軽量チェックを先に実施します。</p>
     <h2>RESULTS と queue</h2>
 <p>repo ごとの `.devin/RESULTS.md` が課題・状態・会話・run/試行・通知・完了の唯一の正本です。SQLite はプロセス内の再構成可能な一時projection、`ORCHESTRATION_STATE.md` は新しいメイン AI session 用の補助要約です。EXE は複数repoのRESULTSを一画面へ集約し、既存skillが実行します。</p>
+    <h2>Devin lifecycle hook</h2>
+    <p><code>install-user-hooks</code> が Devin user config に登録する <code>UserPromptSubmit</code> hook は stdin の <code>session_id</code> / <code>prompt_id</code> / <code>prompt</code> を使い、通常入力を RESULTS 課題として冪等に登録します。repo 単位では <code>install-hooks</code> も使えます。同じ session に実行中 run があれば新課題を作らず、追加入力をその課題の会話として記録します。別 run 実行中の新規入力は <code>ready</code> として待機し、同じ session の追加入力は待機課題へ記録します。</p>
+    <p><code>Stop</code> hook は session の run が RESULTS 上 running のままなら停止を block し、<code>finish-run</code> コマンドを返します。<code>SessionEnd</code> hook は未終了 run を interrupted として閉じ、attempts が残る課題を ready に戻します。これにより direct interactive session も queue/worker 実行と同じ台帳へ載せます。</p>
     <h2>統合スキルの正本</h2>
     <p>この repo の `.devin/skills/` に integration 版を置きます。既存のグローバル skill は直接上書きしません。専門 skill は対象プロジェクトの最新本文を読み、コピーして陳腐化させない方針です。</p>
     <p>詳細: <a href="../skills-integration.md">skills-integration.md</a></p>

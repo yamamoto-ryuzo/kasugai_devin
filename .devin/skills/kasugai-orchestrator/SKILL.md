@@ -21,9 +21,12 @@ triggers:
 
 ## ユーザーの新規入力
 
-- 新規要求を先にキューへ登録する。出所は `user` とし、検証派生課題より常に先にする。
+- Devin lifecycle hook の `additionalContext` に `task_id` / `run_id` がある場合、その入力は既に RESULTS 課題として登録済みなので二重登録しない。`run_id` がある場合はその課題を現在の実行中課題として処理し、停止前に必ず `finish-run` で閉じる。
+- hook 由来でない新規要求は先にキューへ登録する。出所は `user` とし、検証派生課題より常に先にする。
+- 全 repo の direct session を対象にするため、Devin user config の hook が未設定なら `python -m task_queue install-user-hooks` を実行する。repo 単位の追加が必要な場合だけ `python -m task_queue install-hooks <repo>` で `.devin/hooks.v1.json` へ登録し、いずれも既存 hook は消さない。
 - ユーザーが緊急と明示したときだけ `--urgent` を付ける。
 - 課題を分割する場合、個々の変更と検証を別々にし、依存関係を記録。
+- 作業中に発見した新規課題・回帰は現在課題へ混ぜず、対象 repo の RESULTS に別課題として登録する。
 - 不明点があって作業を止める場合は課題を `needs_user` とし、具体的な選択肢を通知へ記録。可能な独立課題があれば続行する。
 
 ## 1件の処理
@@ -35,6 +38,7 @@ triggers:
 5. 対象 repo の `.devin/RESULTS.md` に状態とrun履歴を直接記録する。CLIは同じRESULTSを読み直し、必要なら一時projectionを再構成する:
    - 完了: `finish-run <run_id> --status completed --summary "..."`
    - 再試行可能な失敗: `finish-run <run_id> --status failed --retry --error "..."`
+   - rate limit / 利用上限: 提供者の待機指示を `--error` に残す。`finish-run` は待機秒数 + `rateLimitBufferSec`(既定600秒)後まで候補から外し、期限後に `resume-due` で再開する。すぐ手動再試行しない。
    - ユーザー判断待ち: `finish-run <run_id> --status needs_user --note "..."`
    - 外部ブロッカー: `finish-run <run_id> --status failed --error "..."`
 6. 課題ごとに独立コンテキスト/サブエージェントを使う既存スキルの目的を維持し、長い実装ログを主セッションに抱え込まない。
@@ -47,6 +51,7 @@ triggers:
 - セッションが突然停止しても watchdog が timeout 後に run を再キューする。即時に二重実行しない。
 - `run-all-tasks` が要求された場合、逐次ループするが、各タスク間で状態保存/hand-offを行い、needs_user は飛ばして次を進める。
 - queue が空、または残りがすべて `needs_user` / `blocked` の場合は、その状態をユーザーへ報告する。
+- rate-limit 再開待ちだけが残る場合は、予定時刻を報告して終了する。`install-auto-resume` 済み環境では Task Scheduler が期限後に `resume-due --execute` を呼ぶ。
 
 ## 禁止
 
@@ -54,3 +59,4 @@ triggers:
 - 同時に複数のタスクを実装しない。
 - 同じタスクの失敗を無限に再実行しない。
 - push / release / deploy / destructive operation は明示許可なしで実施しない。
+- commit/push の前に対象 repo の `.devin/RESULTS.md` で他セッションの `running` run(新しい `heartbeat_at` を持つもの)を確認し、他 worker 作業中は commit を保留する。無関係な未コミット変更をステージへ混ぜない。

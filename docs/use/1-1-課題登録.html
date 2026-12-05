@@ -6,9 +6,13 @@
   <article class="article-body">
     <h2>1. まず対象を決める</h2>
     <p>課題には対象リポジトリの絶対パスが必要です。複数 repo にまたがる場合は主たる実装先を設定し、別 repo には関連先を記録します。要件が確定していない場合は無理に ready にせず inbox に入れます。</p>
-    <h2>2. GUI から登録</h2>
-    <ol><li><code>python -m task_queue gui</code> を起動。</li><li>「課題を追加」を押し、タイトル・repo・概要/完了条件を入力。</li><li>登録後、一覧で出所が <code>user</code>、状態が <code>ready</code> であることを確認。</li></ol>
-    <h2>3. CLI から登録</h2>
+    <h2>2. Devin セッション入力を自動登録</h2>
+    <p>Devin user config または対象 repo に lifecycle hook が登録されている場合、Devin へ送った通常の入力は自動でその repo の <code>.devin/RESULTS.md</code> へ <code>origin=user</code> 課題として記録されます。実行を開始した入力は <code>running</code>、既存実行中セッションへの追加入力は同じ課題の会話として記録されます。hook が返す <code>task_id</code> / <code>run_id</code> がある場合は、同じ入力を手動で二重登録しないでください。</p>
+    <pre>python -m task_queue install-user-hooks</pre>
+    <p><code>install-user-hooks</code> は Devin user config へ <code>UserPromptSubmit</code> / <code>Stop</code> / <code>SessionEnd</code> を追加し、全 repo の direct session を対象にします。repo 単位で有効化する場合は <code>install-hooks</code> が <code>.devin/hooks.v1.json</code> へ追加します。いずれも既存 hook は保持します。</p>
+    <h2>3. GUI から登録</h2>
+    <ol><li>Tauri アプリを起動。</li><li>「課題を追加」を押し、タイトル・repo・概要/完了条件を入力。</li><li>登録後、一覧で出所が <code>user</code>、状態が <code>ready</code> または <code>running</code> であることを確認。</li></ol>
+    <h2>4. CLI から登録</h2>
     <pre>python -m task_queue add "ポータルの読み込みを改善" `
   --repo C:\devin\kasugai_canvas `
   --description "現在の挙動と期待する挙動を記載" `

@@ -84,6 +84,26 @@ class QueueTest(unittest.TestCase):
 
         self.assertEqual([task.id for task in eligible_tasks(self.store)], [active.id])
 
+    def test_repository_registry_write_merges_repos_added_by_another_process(self):
+        registry = self.root / "repositories.json"
+        repo_a = str(self.root / "repo-a")
+        repo_b = str(self.root / "repo-b")
+        self.store.register_repository(repo_a)
+        registry.write_text(json.dumps({
+            "version": 1,
+            "repositories": [
+                {"repo": repo_a, "enabled": True},
+                {"repo": repo_b, "enabled": True},
+            ],
+        }), encoding="utf-8")
+
+        self.store.set_repository_enabled(repo_a, True)
+        data = json.loads(registry.read_text(encoding="utf-8"))
+        self.assertEqual(
+            {item["repo"] for item in data["repositories"]},
+            {repo_a, repo_b},
+        )
+
     def test_github_issue_is_staged_in_repo_results_before_queue_import(self):
         repo = self.root / "github-target"
         repo.mkdir()
@@ -239,7 +259,7 @@ class QueueTest(unittest.TestCase):
         self.assertGreater(datetime.fromisoformat(scheduled.defer_until.replace("Z", "+00:00")), datetime.now().astimezone())
         self.assertEqual(scheduled.metadata["_rate_limit_retry"]["wait_seconds"], 60)
         self.assertEqual(next_task(self.store), None)
-        self.assertIsNone(rate_limit_resume_candidate(self.store))
+        self.assertEqual(rate_limit_resume_candidate(self.store).id, task.id)
 
         scheduled.defer_until = "2000-01-01T00:00:00Z"
         self.store.upsert_task(scheduled)
@@ -411,6 +431,25 @@ class QueueTest(unittest.TestCase):
         handoff = (self.root / "ORCHESTRATION_STATE.md").read_text(encoding="utf-8")
         self.assertIn("自動再開待ち", handoff)
         self.assertIn("Rate limited task", handoff)
+
+        waiting = cli("resume-due")
+        self.assertEqual(waiting["status"], "waiting")
+        results_path = repo / ".devin" / "RESULTS.md"
+        results_path.write_text(
+            results_path.read_text(encoding="utf-8").replace(
+                finished["defer_until"], "2000-01-01T00:00:00Z"
+            ),
+            encoding="utf-8",
+        )
+        due = cli("resume-due")
+        self.assertEqual(due["status"], "due")
+        self.assertEqual(due["task"]["title"], "Rate limited task")
+
+        install = cli("install-auto-resume", "--print-only", "--interval", "1")
+        self.assertEqual(install["status"], "prepared")
+        self.assertTrue(Path(install["wrapper"]).exists())
+        self.assertEqual(install["schedule_command"][0], "schtasks")
+        self.assertIn("resume-due --execute", Path(install["wrapper"]).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

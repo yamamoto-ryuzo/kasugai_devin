@@ -1,6 +1,6 @@
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
-const labels = { inbox: "整理待ち", ready: "実行候補", running: "キュー上実行中", needs_user: "回答待ち", blocked: "ブロック", deferred: "保留", done: "完了", cancelled: "取消" };
+const labels = { inbox: "整理待ち", ready: "実行候補", running: "実行中", needs_user: "回答待ち", blocked: "ブロック", deferred: "保留", done: "完了", cancelled: "取消" };
 let currentTasks = [];
 let pendingAction = null;
 let openThreadId = null;
@@ -65,10 +65,13 @@ async function loadRepositories(preferred = selectedRepo, allowAll = true) {
   localStorage.setItem("kasugai-devin.selected-repo", selectedRepo);
 }
 
-async function importSelectedRepository() {
+async function importSelectedRepository({ silent = false } = {}) {
   await loadRepositories(selectedRepo, true);
   const targets = selectedRepo ? [selectedRepo] : repositories.map((item) => item.repo);
-  if (!targets.length) return toast("先にリポジトリを登録してください");
+  if (!targets.length) {
+    if (!silent) toast("先にリポジトリを登録してください");
+    return { imported: 0, failures: [] };
+  }
   let imported = 0;
   const failures = [];
   try {
@@ -83,9 +86,25 @@ async function importSelectedRepository() {
     await loadRepositories(selectedRepo, true);
     await refresh();
   }
-  toast(failures.length
-    ? `${imported}件を同期。RESULTS未確認: ${failures.length} repo`
-    : `RESULTS から ${imported}件を同期しました`);
+  if (!silent) {
+    toast(failures.length
+      ? `${imported}件を同期。RESULTS未確認: ${failures.length} repo`
+      : `RESULTS から ${imported}件を同期しました`);
+  }
+  return { imported, failures };
+}
+
+let autoSyncInFlight = false;
+async function syncResultsSilently() {
+  if (autoSyncInFlight) return;
+  autoSyncInFlight = true;
+  try {
+    await importSelectedRepository({ silent: true });
+  } catch (_) {
+    // RESULTS が一時的に読めない場合は次の周期で再試行する。
+  } finally {
+    autoSyncInFlight = false;
+  }
 }
 
 function esc(value) {
@@ -355,4 +374,5 @@ document.querySelectorAll("[data-open-manual]").forEach((link) => {
 
 loadRepositories("", true).then(async () => {
   await importSelectedRepository();
+  setInterval(syncResultsSilently, 5000);
 }).catch((error) => toast(String(error)));

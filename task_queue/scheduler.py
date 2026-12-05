@@ -36,7 +36,18 @@ def next_task(store: TaskStore) -> Task | None:
 
 
 def rate_limit_resume_candidate(store: TaskStore) -> Task | None:
-    task = next_task(store)
+    """Return the first queue candidate when it is a rate-limit retry.
+
+    The candidate may still be waiting for ``defer_until``.  Ordinary ready
+    work keeps priority over a retry, so this function intentionally does not
+    skip ahead to a lower-priority rate-limited task.
+    """
+    tasks = [
+        t for t in store.list_tasks(states=["ready"])
+        if store.repository_enabled(t.repo) and store.dependencies_done(t)
+    ]
+    tasks = sorted(tasks, key=sort_key)
+    task = tasks[0] if tasks else None
     if task and task.metadata.get("_rate_limit_retry"):
         return task
     return None

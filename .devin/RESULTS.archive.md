@@ -78,3 +78,9 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 - Enabled Pages on `yamamoto-ryuzo/kasugai_devin`: source `master` `/docs`, legacy build. Added `docs/.nojekyll` so HTML manuals are served as-is (the first Jekyll build errored; `.nojekyll` build succeeded).
 - Verified live: https://yamamoto-ryuzo.github.io/kasugai_devin/ returns HTTP 200 with the correct title; `nav.js`, `style.css`, `use/1-6-GUIとACP.html`, `tech/1-2-キュー仕様.html` all return 200.
 - README now links to the Pages manual both in the header and in the documentation section. Commits `c9ab062` and `c1bbc78` pushed.
+
+## 2026-12-05 — Help GitHub Docs connection verified; parallel-worker commit incident
+
+- Help screen GitHub Docs connection (commit `ed26acd`): fixed-URL link opens the Pages manual via Tauri opener. Verified end-to-end with UIA on rebuilt DEV (PID 33472): invoking `github-docs-link` opened Chrome showing `KASUGAI Devin — 課題解決オーケストレーション` from GitHub Pages. Rust 8 + Python/docs 29 tests, release build, pre-commit all pass.
+- Incident: while a parallel Devin session was implementing the running task `R-2ef3876b4a5b` (auto-registering session tasks into RESULTS), this session committed `ed26acd`, which swept up that worker's in-progress `task_queue/` files (rate_limit.py, runner/scheduler/store changes). The committed state passes all 29 tests, so master is coherent but contains feature work still in progress under a misleading single-purpose commit message. No force-push/history rewrite performed. Mitigation recorded as a new ledger task: check RESULTS for running claims before any commit/push.
+- Coordination decision: this session stopped touching git/task implementation while the parallel worker holds the running claim. Ledger updates (help-docs completion, incident note) were applied with surgical edits only.

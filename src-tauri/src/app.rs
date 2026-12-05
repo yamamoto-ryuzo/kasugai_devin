@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::PathBuf,
     process::Child,
@@ -301,6 +301,7 @@ struct ImportedResult {
     github_repo: String,
     github_number: Option<i64>,
     user_note: String,
+    defer_until: String,
     attempts: i64,
     max_attempts: i64,
     metadata: Value,
@@ -360,22 +361,62 @@ fn save_repository_registry(db: &Connection, path: &PathBuf) -> Result<(), Strin
         .map_err(|e| e.to_string())?;
     let repositories = stmt
         .query_map([], |row| {
-            Ok(serde_json::json!({
-                "repo": row.get::<_, String>(0)?,
-                "enabled": row.get::<_, i64>(1)? != 0,
-            }))
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    let content = serde_json::to_vec_pretty(&serde_json::json!({
+    let mut merged = BTreeMap::new();
+    if let Ok(existing_text) = fs::read_to_string(path) {
+        if let Ok(existing) = serde_json::from_str::<Value>(&existing_text) {
+            if let Some(items) = existing.get("repositories").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(repo) = item.get("repo").and_then(Value::as_str) {
+                        if !repo.trim().is_empty() {
+                            merged.insert(
+                                repo.to_string(),
+                                item.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (repo, enabled) in repositories {
+        merged.insert(repo, enabled);
+    }
+    let repositories = merged
+        .into_iter()
+        .map(|(repo, enabled)| serde_json::json!({ "repo": repo, "enabled": enabled }))
+        .collect::<Vec<_>>();
+    let desired = serde_json::json!({
         "version": 1,
         "repositories": repositories,
-    }))
-    .map_err(|e| e.to_string())?;
+    });
+    if let Ok(existing_text) = fs::read_to_string(path) {
+        if let Ok(existing) = serde_json::from_str::<Value>(&existing_text) {
+            if existing == desired {
+                return Ok(());
+            }
+        }
+    }
+    let content = serde_json::to_vec_pretty(&desired).map_err(|e| e.to_string())?;
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, content).map_err(|e| e.to_string())?;
-    fs::rename(temporary, path).map_err(|e| e.to_string())
+    fs::write(&temporary, &content).map_err(|e| e.to_string())?;
+    let mut last_error = None;
+    for attempt in 0..5 {
+        match fs::rename(&temporary, path) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    Err(last_error.map(|e| e.to_string()).unwrap_or_default())
 }
 
 fn load_repository_registry(db: &mut Connection, path: &PathBuf) -> Result<(), String> {
@@ -594,9 +635,9 @@ fn write_task_metadata_line(repo: &str, title: &str, metadata: &Value) -> Result
 }
 
 fn sync_task_metadata_to_results(db: &Connection, task_id: &str) -> Result<(), String> {
-    let row: Option<(String, String, i64, i64, String, String)> = db
+    let row: Option<(String, String, i64, i64, String, String, String)> = db
         .query_row(
-            "SELECT repo,title,attempts,max_attempts,last_error,metadata FROM tasks WHERE id=?1",
+            "SELECT repo,title,attempts,max_attempts,last_error,defer_until,metadata FROM tasks WHERE id=?1",
             params![task_id],
             |row| {
                 Ok((
@@ -606,12 +647,14 @@ fn sync_task_metadata_to_results(db: &Connection, task_id: &str) -> Result<(), S
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((repo, title, attempts, max_attempts, last_error, metadata_text)) = row else {
+    let Some((repo, title, attempts, max_attempts, last_error, defer_until, metadata_text)) = row
+    else {
         return Err(format!("task not found: {task_id}"));
     };
     let mut metadata: Value =
@@ -620,6 +663,7 @@ fn sync_task_metadata_to_results(db: &Connection, task_id: &str) -> Result<(), S
     metadata["attempts"] = Value::from(attempts);
     metadata["max_attempts"] = Value::from(max_attempts);
     metadata["last_error"] = Value::String(last_error);
+    metadata["defer_until"] = Value::String(defer_until);
 
     let mut runs_stmt = db
         .prepare(
@@ -951,6 +995,11 @@ fn build_imported_result(
         github_repo,
         github_number,
         user_note: fields.get("ユーザー確認").cloned().unwrap_or_default(),
+        defer_until: metadata
+            .get("defer_until")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
         attempts: metadata
             .get("attempts")
             .and_then(Value::as_i64)
@@ -1270,8 +1319,8 @@ fn import_results_into_db(
                 "INSERT INTO tasks(
                     id,title,repo,description,origin,severity,state,priority,execution_mode,
                     source_ref,github_repo,github_number,created_at,updated_at,user_note,
-                    attempts,max_attempts,last_error,metadata
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14,?15,?16,?17,?18)
+                    attempts,max_attempts,last_error,defer_until,metadata
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14,?15,?16,?17,?18,?19)
                  ON CONFLICT(id) DO UPDATE SET
                     title=excluded.title,repo=excluded.repo,description=excluded.description,
                     origin=excluded.origin,severity=excluded.severity,state=excluded.state,
@@ -1280,6 +1329,7 @@ fn import_results_into_db(
                     github_repo=excluded.github_repo,github_number=excluded.github_number,
                     user_note=excluded.user_note,attempts=excluded.attempts,
                     max_attempts=excluded.max_attempts,last_error=excluded.last_error,
+                    defer_until=excluded.defer_until,
                     metadata=excluded.metadata,updated_at=excluded.updated_at",
                 params![
                     task.id,
@@ -1302,6 +1352,7 @@ fn import_results_into_db(
                         .get("last_error")
                         .and_then(Value::as_str)
                         .unwrap_or_default(),
+                    task.defer_until,
                     task.metadata.to_string(),
                 ],
             )
@@ -2137,6 +2188,43 @@ mod tests {
     }
 
     #[test]
+    fn repository_registry_write_merges_repos_added_by_another_process() {
+        let (path, db) = temp_db();
+        let registry = std::env::temp_dir().join(format!("repositories-{}.json", new_id("reg")));
+        let repo_a = r"C:\repo-a".to_string();
+        let repo_b = r"C:\repo-b".to_string();
+        register_repository_in_db(&db, &repo_a).unwrap();
+        save_repository_registry(&db, &registry).unwrap();
+        fs::write(
+            &registry,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": 1,
+                "repositories": [
+                    {"repo": repo_a.clone(), "enabled": true},
+                    {"repo": repo_b.clone(), "enabled": true}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        save_repository_registry(&db, &registry).unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&registry).unwrap()).unwrap();
+        let repos = saved
+            .get("repositories")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(|item| item.get("repo").and_then(Value::as_str))
+            .collect::<Vec<_>>();
+        assert!(repos.contains(&r"C:\repo-a"));
+        assert!(repos.contains(&r"C:\repo-b"));
+        drop(db);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(registry);
+    }
+
+    #[test]
     fn needs_user_reply_is_persisted_and_resumes_only_when_requested() {
         let (path, mut db) = temp_db();
         insert_task(&db, "reply-task", "user", "none", "{}", "[]");
@@ -2475,6 +2563,64 @@ mod tests {
         assert!(!reopened_path.exists());
         drop(db);
         drop(reopened);
+        let _ = std::fs::remove_dir_all(repo_path);
+    }
+
+    #[test]
+    fn rate_limit_defer_until_round_trips_through_results_and_hides_task_until_due() {
+        let (db_path, mut db) = temp_db();
+        let repo_path = db_path.with_extension("repo-rate-limit");
+        std::fs::create_dir_all(repo_path.join(".devin")).unwrap();
+        let repo = repo_path.to_string_lossy().into_owned();
+        let results = repo_path.join(".devin").join("RESULTS.md");
+        std::fs::write(
+            &results,
+            concat!(
+                "# RESULTS
+
+## 未完了の課題
+",
+                "- [ ] [origin:user] [severity:none] rate-limit target
+",
+                "  - 状況: ready
+",
+                "  - Devin管理: {\"id\":\"rl-task\",\"defer_until\":\"2999-01-01T00:00:00Z\",",
+                "\"_rate_limit_retry\":{\"wait_seconds\":60,\"buffer_seconds\":600}}
+
+",
+                "## 完了した課題
+"
+            ),
+        )
+        .unwrap();
+        let tasks = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
+        assert_eq!(tasks[0].id, "rl-task");
+        assert_eq!(tasks[0].defer_until, "2999-01-01T00:00:00Z");
+        assert!(tasks[0].metadata.get("_rate_limit_retry").is_some());
+        import_results_into_db(&mut db, &tasks, &repo).unwrap();
+        let defer_until: String = db
+            .query_row(
+                "SELECT defer_until FROM tasks WHERE id='rl-task'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(defer_until, "2999-01-01T00:00:00Z");
+        assert!(ready_candidates(&db, None).unwrap().is_empty());
+
+        db.execute(
+            "UPDATE tasks SET defer_until='2000-01-01T00:00:00Z' WHERE id='rl-task'",
+            [],
+        )
+        .unwrap();
+        sync_task_metadata_to_results(&db, "rl-task").unwrap();
+        let ledger = fs::read_to_string(&results).unwrap();
+        assert!(ledger.contains("\"defer_until\":\"2000-01-01T00:00:00Z\""));
+        let tasks = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
+        import_results_into_db(&mut db, &tasks, &repo).unwrap();
+        assert_eq!(ready_candidates(&db, None).unwrap()[0].id, "rl-task");
+
+        drop(db);
         let _ = std::fs::remove_dir_all(repo_path);
     }
 }

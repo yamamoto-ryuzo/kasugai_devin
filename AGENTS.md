@@ -11,6 +11,7 @@
 
 - ユーザー課題は verification 課題より先。verification 課題は blocker > critical > major > minor。
 - needs_user / blocked / deferred / 未完了依存を次候補にしない。
+- rate limit / 利用上限の待機指示がある課題は即時再試行せず、指定待機時間 + `rateLimitBufferSec`(既定600秒)の `defer_until` まで候補から外す。期限後は優先順位を変えず、`resume-due` / Task Scheduler / 通常スケジューラで再開する。
 - claim は単一プロセス内の一時 projection で原子的に行う。タスクは既定で逐次処理し、別プロセス間の状態同期は `.devin/RESULTS.md` を再読込して行う。
 - `repositories.enabled=0` の repo は ready 課題を保持したまま Rust/Python 両方の候補から除外する。repo 選択時は `<repo>/.devin/RESULTS.md` を取り込む。
 - 各 repo の `.devin/RESULTS.md` が課題・状態・会話・run/試行・通知・完了の唯一の管理データSSOT。`Devin管理:` 行はUI/skill間の機械可読メタデータであり、課題行と同じファイル内に保存する。EXE/CLI は起動・同期時に読み込み、変更を同じファイルへ書き戻す。

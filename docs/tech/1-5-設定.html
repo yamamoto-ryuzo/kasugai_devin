@@ -14,14 +14,20 @@ python -m task_queue --help</pre>
       <tr><td><code>heartbeat</code></td><td>run と handoff timestamp を更新</td></tr>
       <tr><td><code>finish-run</code></td><td>run の終端と task state を反映</td></tr>
       <tr><td><code>watch</code></td><td>heartbeat timeout を検査して stale run を回復</td></tr>
+      <tr><td><code>resume-due</code></td><td>期限が来た rate-limit 再開候補だけを確認/実行</td></tr>
+      <tr><td><code>install-auto-resume</code></td><td>Windows Task Scheduler に自動再開確認を登録</td></tr>
       <tr><td><code>import-results</code></td><td>repo RESULTS の未完了課題を取込</td></tr>
-<tr><td>Tauri RESULTS 取込</td><td>画面から `.devin/RESULTS.md` を読み、プロセス内projectionを再構成</td></tr>
+      <tr><td><code>install-user-hooks</code></td><td>Devin user config へ lifecycle hook を冪等登録し、全 repo で有効化</td></tr>
+      <tr><td><code>install-hooks</code></td><td>対象 repo の `.devin/hooks.v1.json` へ Devin lifecycle hook を冪等登録</td></tr>
+<tr><td>Tauri RESULTS 取込</td><td>画面から `.devin/RESULTS.md` を読み、プロセス内projectionを再構成。起動時と5秒ごとの自動同期でも実行</td></tr>
       <tr><td>Tauri 通知</td><td>未読通知を表示し、確認後に既読化</td></tr>
     </tbody></table></div>
     <h2>State directory</h2>
 <p>既定 `C:\devin\.devin\task-queue`。`KASUGAI_DEVIN_STATE_DIR` で登録repo設定とhandoff/runログのディレクトリを変更できます。課題データは各repoのRESULTSに保存し、queue.sqlite3 は使いません。`repositories.json` は登録repoと処理許可の設定です。</p>
     <h2>DEV mode / 単一起動</h2>
     <p>debug build (`cargo run`)、`KASUGAI_DEVIN_MODE=dev`、または `--dev` で DEV mode になります。通常版と同じ named mutex を用いるため別ポートは不要です。DEV は通常版を正常終了して引き継げますが、通常版は稼働中の DEV を置き換えません。</p>
+    <h2>rate limit 自動再開</h2>
+    <p><code>rateLimitBufferSec</code> は提供者指定の待機時間に加える予備秒数で、既定は600秒です。<code>finish-run ... --retry-after-seconds N</code> で待機秒数を明示できます。自動登録は <code>install-auto-resume --interval 5</code>、登録前確認は <code>--print-only</code>、生成物は stateDir の <code>auto-resume.cmd</code> / <code>auto-resume.log</code> です。</p>
     <h2>定期監視</h2>
     <p>`watch-loop --interval 60` は監視専用です。Windows Task Scheduler の起動アクションに `scripts\watchdog.cmd` を指定できます。アプリ全体を auto-run する設定ではなく、監視プロセスが停止した場合の再起動も Task Scheduler 側で設定します。</p>
     <p>設定詳細: <a href="../configuration.md">configuration.md</a></p>

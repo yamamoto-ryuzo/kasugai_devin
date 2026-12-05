@@ -17,7 +17,7 @@ NESTED_RE = re.compile(r"^\s+-\s*([^:：]+)[:：]\s*(.*)$")
 RESULTS_STATES = {"inbox", "ready", "running", "needs_user", "blocked", "deferred", "done", "cancelled"}
 MANAGED_RUNTIME_KEYS = {
     "_runs", "_notifications", "_messages", "_github_reports", "_active_run_id",
-    "_rate_limit_retry",
+    "_rate_limit_retry", "_devin_hook",
 }
 
 
@@ -44,14 +44,36 @@ def _ensure_results(path: Path) -> str:
     return text
 
 
-def _task_block(lines: list[str], title: str, repo: str) -> tuple[int, int, list[str]] | None:
+def _block_managed_id(block: list[str]) -> str:
+    for line in block[1:]:
+        stripped = line.strip()
+        if not stripped.startswith("- Devin管理:"):
+            continue
+        try:
+            managed = json.loads(stripped.split(":", 1)[1].strip())
+        except (ValueError, TypeError):
+            continue
+        if isinstance(managed, dict):
+            return str(managed.get("id") or "")
+    return ""
+
+
+def _task_block(
+    lines: list[str], title: str, repo: str, task_id: str | None = None
+) -> tuple[int, int, list[str]] | None:
+    candidates: list[tuple[int, int, list[str]]] = []
     in_section = False
     start: int | None = None
     current: list[str] = []
-    for index, line in enumerate(lines):
+
+    def close_block(end: int) -> None:
+        if start is not None and parse_results_md_block(current, repo) == title:
+            candidates.append((start, end, current[:]))
+
+    for index in range(len(lines) + 1):
+        line = lines[index] if index < len(lines) else ""
         if line.startswith("## "):
-            if start is not None and parse_results_md_block(current, repo) == title:
-                return start, index, current
+            close_block(index)
             start = None
             current = []
             in_section = line.strip() in {"## 未完了の課題", "## 完了した課題"}
@@ -59,15 +81,24 @@ def _task_block(lines: list[str], title: str, repo: str) -> tuple[int, int, list
         if not in_section:
             continue
         if line.startswith(("- [ ]", "- [x]")):
-            if start is not None:
-                if parse_results_md_block(current, repo) == title:
-                    return start, index, current
+            close_block(index)
             start = index
             current = [line]
-        elif start is not None:
+        elif start is not None and index < len(lines):
             current.append(line)
-    if start is not None and parse_results_md_block(current, repo) == title:
-        return start, len(lines), current
+    close_block(len(lines))
+
+    if not task_id:
+        return candidates[0] if candidates else None
+    for candidate in candidates:
+        if _block_managed_id(candidate[2]) == task_id:
+            return candidate
+    # RESULTS entries written before the Devin管理 line existed have no stable
+    # id.  They can still be adopted by title, but an entry with a different id
+    # must never absorb another same-titled task.
+    for candidate in candidates:
+        if not _block_managed_id(candidate[2]):
+            return candidate
     return None
 
 
@@ -91,7 +122,7 @@ def append_task_to_results(task: Task, *, state: str | None = None) -> None:
     path = _results_path(task.repo)
     text = _ensure_results(path)
     lines = text.splitlines()
-    if _task_block(lines, task.title, task.repo):
+    if _task_block(lines, task.title, task.repo, task.id):
         return
     tags = f"[origin:{task.origin}] [severity:{task.severity}] [priority:{task.priority}]"
     if task.metadata.get("urgent"):
@@ -125,12 +156,12 @@ def sync_task_to_results(
     path = _results_path(task.repo)
     text = _ensure_results(path)
     lines = text.splitlines()
-    block = _task_block(lines, task.title, task.repo)
+    block = _task_block(lines, task.title, task.repo, task.id)
     if not block:
         append_task_to_results(task, state=state)
         text = _ensure_results(path)
         lines = text.splitlines()
-        block = _task_block(lines, task.title, task.repo)
+        block = _task_block(lines, task.title, task.repo, task.id)
     if not block:
         raise ValueError(f"RESULTS task not found after append: {task.title}")
     start, end, original = block
@@ -172,7 +203,7 @@ def record_github_report(task: Task, run_id: str) -> None:
     path = _results_path(task.repo)
     text = _ensure_results(path)
     lines = text.splitlines()
-    block = _task_block(lines, task.title, task.repo)
+    block = _task_block(lines, task.title, task.repo, task.id)
     if not block:
         raise ValueError(f"RESULTS task not found for GitHub report: {task.title}")
     start, end, entry = block
@@ -265,7 +296,7 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
                     key: value for key, value in managed.items()
                     if key in {
                         "_runs", "_notifications", "_messages", "_github_reports",
-                        "_active_run_id", "_summary", "_rate_limit_retry",
+                        "_active_run_id", "_summary", "_rate_limit_retry", "_devin_hook",
                     }
                 },
             },

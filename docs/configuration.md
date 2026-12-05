@@ -26,6 +26,7 @@ python -m task_queue init-config C:\devin\.devin\kasugai-devin.config.json
 | `heartbeatTimeoutSec` | `1200` | stalled 判定 |
 | `cooldownSec` | `30` | 連続実行の推奨休止時間 |
 | `maxTasksPerRun` | `5` | 一度のオーケストレーション上限 |
+| `rateLimitBufferSec` | `600` | rate limit 指定待機時間へ加える予備秒数 |
 | `autoAllowCommands` | 小さな read/test allowlist | ACP permission 自動許可対象 |
 | `repos` | `{}` | local path → GitHub repo / RESULTS path |
 
@@ -42,10 +43,12 @@ python -m task_queue init-config C:\devin\.devin\kasugai-devin.config.json
 | `report-github-result` | RESULTS で完了したIssue課題の結果コメント (Issueは閉じない) |
 | `claim-next` | メイン AI 用に1件を排他的に確保 |
 | `heartbeat` | run 稼働確認と handoff MD 更新 |
-| `finish-run` | success / failed / needs_user を反映 |
+| `finish-run` | completed / failed / needs_user を反映。rate limit 待機は `--retry-after-seconds` または error から抽出 |
 | `ready` / `needs-user` / `block` / `defer` | 状態遷移 |
 | `handoff` | 引き継ぎ MD を生成 |
 | `watch` / `watch-loop` | 停止監視 |
+| `resume-due` | 期限が来た rate-limit 課題だけを再開確認/実行 |
+| `install-auto-resume` | Windows Task Scheduler に自動再開確認を登録 (`--print-only` で確認) |
 | `run-one --execute` | 明示的な ACP 直接実行 |
 
 全 CLI の help:

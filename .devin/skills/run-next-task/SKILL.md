@@ -15,7 +15,7 @@ triggers:
 4. `run_subagent` の `subagent_general` をフォアグラウンドで1回だけ呼び、課題本文・repo rules・検証・結果書込み先を具体的に渡す。
 5. 子エージェントには、対象課題以外を混ぜないこと、`.devin/RESULTS.md` を更新すること、新規課題/回帰は別行で記録することを指示。
 6. 子エージェントの返答を鵜呑みにせず、結果ファイル/RESULTS、変更差分、軽量テストを独立確認。
-7. 先に対象 repo の RESULTS に最終状態・検証結果を書き、`finish-run` で projection/run を同期。保留は通知して次課題へ移る。
+7. 先に対象 repo の RESULTS に最終状態・検証結果を書き、`finish-run` で projection/run を同期。保留は通知して次課題へ移る。rate limit / 利用上限なら待機指示を error に残し、待機時間+10分後まで再開を延期する。
 8. task が終わったら必ず `ORCHESTRATION_STATE.md` を最新化し、1件で停止する。
 
 GitHub 対応課題の完了後は config の repo mapping が一致するときだけ `report-github-result <task_id>` で結果をコメントする。Issue の close/label 変更や push はしない。

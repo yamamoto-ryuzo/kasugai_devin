@@ -5,6 +5,7 @@
   "heartbeatTimeoutSec": 1200,
   "cooldownSec": 30,
   "maxTasksPerRun": 5,
+  "rateLimitBufferSec": 600,
   "quietHours": [],
   "autoAllowCommands": [
     "git status",

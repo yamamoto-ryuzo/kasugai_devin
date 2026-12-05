@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+import time
 import uuid
 import json
 
@@ -188,15 +189,42 @@ class TaskStore:
         rows = self.conn.execute(
             "SELECT repo,enabled FROM repositories ORDER BY repo"
         ).fetchall()
+        merged: dict[str, bool] = {}
+        existing_data = None
+        if self.path.exists():
+            try:
+                existing_data = json.loads(self.path.read_text(encoding="utf-8"))
+                for item in existing_data.get("repositories", []):
+                    repo = str(item.get("repo", "")).strip()
+                    if repo:
+                        merged[repo] = bool(item.get("enabled", True))
+            except (OSError, ValueError, TypeError):
+                pass
+        for row in rows:
+            merged[row["repo"]] = bool(row["enabled"])
         data = {
             "version": 1,
             "repositories": [
-                {"repo": row["repo"], "enabled": bool(row["enabled"])} for row in rows
+                {"repo": repo, "enabled": enabled}
+                for repo, enabled in sorted(merged.items())
             ],
         }
+        content = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        if existing_data == data:
+            return
         temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(self.path)
+        temporary.write_text(content, encoding="utf-8")
+        last_error = None
+        for attempt in range(5):
+            try:
+                temporary.replace(self.path)
+                return
+            except PermissionError as exc:
+                last_error = exc
+                if attempt < 4:
+                    time.sleep(0.05)
+        if last_error is not None:
+            raise last_error
 
     def close(self) -> None:
         self.conn.close()
@@ -376,7 +404,7 @@ class TaskStore:
                 return False
         return True
 
-    def start_run(self, task_id: str) -> str:
+    def start_run(self, task_id: str, *, session_id: str = "") -> str:
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             if self.active_runs() or self.list_tasks(states=["running"]):
@@ -395,15 +423,15 @@ class TaskStore:
             run = {
                 "run_id": run_id, "attempt": task.attempts, "status": "running",
                 "started_at": now, "finished_at": "", "heartbeat_at": now,
-                "session_id": "", "pid": None, "log_path": "", "prompt_path": "",
+                "session_id": session_id, "pid": None, "log_path": "", "prompt_path": "",
                 "handoff_path": "", "result_path": "", "summary": "", "error": "",
             }
             task.metadata.setdefault("_runs", []).append(run)
             task.metadata["_active_run_id"] = run_id
             self._persist_task(task, state="running")
             self.conn.execute(
-                "INSERT INTO runs(run_id,task_id,attempt,status,started_at,heartbeat_at) VALUES(?,?,?,?,?,?)",
-                (run_id, task_id, task.attempts, "running", now, now),
+                "INSERT INTO runs(run_id,task_id,attempt,status,started_at,heartbeat_at,session_id) VALUES(?,?,?,?,?,?,?)",
+                (run_id, task_id, task.attempts, "running", now, now, session_id),
             )
             self.conn.execute("COMMIT")
             return run_id

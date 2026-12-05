@@ -107,6 +107,9 @@ class DocsTest(unittest.TestCase):
         self.assertIn("history-disclaimer", js)
         self.assertIn("overview-open-waiting", js)
         self.assertIn("overview-open-queue", js)
+        self.assertIn('running: "実行中"', js)
+        self.assertIn("syncResultsSilently", js)
+        self.assertIn("setInterval(syncResultsSilently, 5000)", js)
         self.assertNotIn('invoke("claim_next")', js)
         for key in ("ArrowDown", "ArrowUp", "Home", "End"):
             with self.subTest(key=key):

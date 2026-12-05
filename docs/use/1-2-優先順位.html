@@ -14,7 +14,8 @@
     </tbody></table></div>
     <p>同じ階層なら priority 数値が小さい方、続いて作成日時の古い方を選びます。検証課題は <code>blocker &gt; critical &gt; major &gt; minor</code> です。</p>
     <h2>状態の見方</h2>
-    <ul><li><code>inbox</code>: 内容整理・人の受け入れ待ち</li><li><code>ready</code>: 実行対象</li><li><code>running</code>: メイン AI または ACP が処理中</li><li><code>needs_user</code>: 確認・判断待ち。自動候補から外れる</li><li><code>blocked</code>: 技術/環境ブロッカー。確認して手動再開</li><li><code>deferred</code>: いったん後回し</li><li><code>done</code> / <code>cancelled</code>: 終端状態</li></ul>
+    <ul><li><code>inbox</code>: 内容整理・人の受け入れ待ち</li><li><code>ready</code>: 実行対象</li><li><code>running</code>: メイン AI、ACP、または direct Devin session が処理中。UI では「実行中」と表示</li><li><code>needs_user</code>: 確認・判断待ち。自動候補から外れる</li><li><code>blocked</code>: 技術/環境ブロッカー。確認して手動再開</li><li><code>deferred</code>: いったん後回し</li><li><code>done</code> / <code>cancelled</code>: 終端状態</li></ul>
+    <p>Tauri UI は起動時に加えて5秒ごとに登録 repo の RESULTS を自動同期し、別プロセスが更新した <code>running</code> 状態を一覧へ反映します。</p>
     <h2>状態を戻す</h2>
     <pre>python -m task_queue ready TASK-ID --note "ユーザー回答: ..."
 python -m task_queue block TASK-ID --error "依存データが未提供"</pre>

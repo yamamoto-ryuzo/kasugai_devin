@@ -77,6 +77,15 @@ def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
                 lines.append(f"   - 検証: {t.verification[:300]}")
     else:
         lines.append("- 実行可能な課題はありません")
+    lines += ["", "## 自動再開待ち"]
+    if scheduled_retries:
+        for task in scheduled_retries:
+            retry = task.metadata.get("_rate_limit_retry") or {}
+            lines.append(f"- `{task.id}` {task.title} — {task.defer_until or retry.get('retry_at', '時刻不明')} まで候補から除外")
+            if retry:
+                lines.append(f"  - 提供者待機: {retry.get('wait_seconds', '?')}秒 + 予備 {retry.get('buffer_seconds', 600)}秒")
+    else:
+        lines.append("- なし")
     lines += ["", "## ユーザー判断待ち(自動実行から除外中)"]
     if needs_user:
         for t in needs_user:

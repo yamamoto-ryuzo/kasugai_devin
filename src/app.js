@@ -3,6 +3,36 @@ const $ = (id) => document.getElementById(id);
 const labels = { inbox: "整理待ち", ready: "実行候補", running: "実行中", needs_user: "判断待ち", blocked: "ブロック", deferred: "保留", done: "完了", cancelled: "取消" };
 let currentTasks = [];
 let pendingAction = null;
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+
+function selectTab(tab, focus = false) {
+  tabs.forEach((item) => {
+    const selected = item === tab;
+    item.setAttribute("aria-selected", String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    $(item.getAttribute("aria-controls")).hidden = !selected;
+  });
+  if (focus) tab.focus();
+}
+
+$("main-tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest('[role="tab"]');
+  if (tab) selectTab(tab);
+});
+$("main-tabs").addEventListener("keydown", (event) => {
+  const tab = event.target.closest('[role="tab"]');
+  const index = tabs.indexOf(tab);
+  if (index < 0) return;
+  let next = index;
+  if (event.key === "ArrowDown") next = (index + 1) % tabs.length;
+  else if (event.key === "ArrowUp") next = (index + tabs.length - 1) % tabs.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = tabs.length - 1;
+  else return;
+  event.preventDefault();
+  selectTab(tabs[next], true);
+});
+selectTab(tabs[0]);
 
 function toast(message) {
   const node = $("toast");
@@ -43,9 +73,22 @@ async function refresh() {
     tbody.append(row);
   });
   $("empty").hidden = currentTasks.length !== 0;
+  $("tab-queue-count").textContent = String(currentTasks.length);
+  $("overview-ready").textContent = String(counts.ready || 0);
+  $("overview-running").textContent = String(counts.running || 0);
+  $("overview-needs-user").textContent = String(counts.needs_user || 0);
   $("counts").innerHTML = ["ready", "running", "needs_user", "blocked"].map((key) => `<span><b>${counts[key] || 0}</b> ${labels[key]}</span>`).join("");
+  const waitingTasks = currentTasks.filter((task) => task.state === "needs_user");
+  $("tab-waiting-count").textContent = String(waitingTasks.length);
+  $("waiting-task-count").textContent = `${waitingTasks.length}件`;
+  $("waiting-tasks-empty").hidden = waitingTasks.length > 0;
+  $("waiting-tasks").innerHTML = waitingTasks.map((task) =>
+    `<li><div><strong>${esc(task.title)}</strong><small>${esc(task.repo)} · ${esc(task.userNote || "回答・判断を待っています")}</small></div>
+      <button data-id="${esc(task.id)}" data-state="ready" aria-label="再開: ${esc(task.title)}">回答後に再開</button></li>`
+  ).join("");
   const notifications = await invoke("list_notifications");
   $("notification-count").textContent = `${notifications.length}件`;
+  $("tab-notification-count").textContent = String(notifications.length);
   $("notifications-empty").hidden = notifications.length > 0;
   $("notifications").innerHTML = notifications.map((item) =>
     `<li><div><strong>${esc(item.message)}</strong><small>${esc(item.taskId || item.createdAt)}</small></div>
@@ -130,7 +173,7 @@ $("action-form").addEventListener("submit", async (event) => {
     toast(String(error));
   }
 });
-$("tasks").addEventListener("click", async (event) => {
+function handleTaskAction(event) {
   const finish = event.target.closest("button[data-run-id]");
   if (finish) {
     pendingAction = { kind: "finish", runId: finish.dataset.runId, required: true };
@@ -157,7 +200,9 @@ $("tasks").addEventListener("click", async (event) => {
   $("action-note").value = "";
   $("action-submit").textContent = resume ? "再開" : "判断待ちにする";
   $("action-dialog").showModal();
-});
+}
+$("tasks").addEventListener("click", handleTaskAction);
+$("waiting-tasks").addEventListener("click", handleTaskAction);
 $("notifications").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-notification-id]");
   if (!button) return;

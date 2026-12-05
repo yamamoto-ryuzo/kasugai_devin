@@ -30,4 +30,5 @@
 - [x] Tauri UI に RESULTS import と通知一覧/既読操作を追加 — 検証: Rust parser/upsert test、WebView2 UIA import→needs_user→既読 round-trip、release build 成功 (2026-12-05)
 - [x] DEV/通常版を同一 mutex で単一起動にし、DEV 優先 takeover と赤い DEV badge を追加 — 検証: WebView2 UIA normal→DEV切替、DEV中の通常起動拒否、marker/process cleanup、TCP listenerなし (2026-12-05)
 - [x] 会話全体の完了確認を実施 — ユーザー指示の実装項目は完了・検証済み。queue に ready/running はなく、4件の needs_user は認証・永続設定・配布方針・GitHub repo 指定の人手判断待ちとして維持 (<2026-12-05>)
+- [x] メイン画面を左サイドバーとタブで整理し、「確認待ち」を通知/判断待ち課題に分割 — 検証: WebView2 UIA で4画面切替、Python 15件、pre-commit、docs検査成功 (<2026-12-05>)
 - [x] リポジトリ名を `kasugai_devin` に確定し、ローカル Git を初期化 — 検証: `git status` で作業ツリーを確認 (2026-12-05)

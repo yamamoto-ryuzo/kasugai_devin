@@ -64,6 +64,36 @@ class DocsTest(unittest.TestCase):
             with self.subTest(control=control):
                 self.assertRegex(control, r"\bid=")
 
+    def test_main_tabs_have_accessible_panels_and_keyboard_support(self):
+        html = (ROOT / "src" / "index.html").read_text(encoding="utf-8")
+        js = (ROOT / "src" / "app.js").read_text(encoding="utf-8")
+        tabs = re.findall(r'<button\b(?=[^>]*\brole="tab")[^>]*>', html)
+        self.assertEqual(len(tabs), 4)
+        for tab in tabs:
+            panel_id = re.search(r'\baria-controls="([^"]+)"', tab)
+            with self.subTest(tab=tab):
+                self.assertIsNotNone(panel_id)
+                self.assertRegex(html, rf'<section\b[^>]*\bid="{panel_id.group(1)}"[^>]*\brole="tabpanel"')
+        self.assertIn('role="tablist"', html)
+        self.assertIn('class="nav-group-label" role="presentation">確認待ち</div>', html)
+        self.assertIn('aria-controls="panel-notifications"', html)
+        self.assertIn('aria-controls="panel-needs-user"', html)
+        for key in ("ArrowDown", "ArrowUp", "Home", "End"):
+            with self.subTest(key=key):
+                self.assertIn(key, js)
+        self.assertIn("selectTab(tabs[0])", js)
+        sidebar = re.search(r'<aside class="app-sidebar">(.*?)</aside>', html, re.S)
+        self.assertIsNotNone(sidebar)
+        self.assertIn('id="dev-badge"', sidebar.group(1))
+        self.assertIn('id="refresh"', sidebar.group(1))
+
+    def test_left_tabs_use_a_gray_framed_rail(self):
+        css = (ROOT / "src" / "app.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"--rail:\s*#f0f2f3")
+        self.assertRegex(css, r"\.app-sidebar\s*\{[^}]*background:\s*var\(--rail\)")
+        self.assertRegex(css, r"\.side-tabs button\[aria-selected=\"true\"\][^}]*background:\s*#e5f2f7")
+        self.assertRegex(css, r"\.tab-panel\[hidden\]\s*\{\s*display:\s*none")
+
     def test_dev_badge_is_hidden_in_normal_mode(self):
         source = (ROOT / "src" / "app.css").read_text(encoding="utf-8")
         self.assertRegex(source, r"\.dev-badge\[hidden\]\s*\{\s*display:\s*none")

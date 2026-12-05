@@ -11,7 +11,7 @@
       <tr><td>Watchdog</td><td>heartbeat timeout と stale run 検知</td><td>次回起動時に1回復旧可能</td></tr>
       <tr><td>Markdown</td><td>人間の引き継ぎと repo ごとの課題詳細</td><td>手動確認・修復可能</td></tr>
       <tr><td>ACP</td><td>任意の直接 Devin 接続</td><td>無効でも queue と main AI は継続</td></tr>
-      <tr><td>Tauri + WebView2</td><td>Rust IPC から queue SQLite、RESULTS import、通知一覧を操作</td><td>localhost HTTP listener を持たず、WebView2 の internal IPC を使う</td></tr>
+      <tr><td>Tauri + WebView2</td><td>タイトル・更新操作を左サイドバーに置き、概要・課題一覧と「確認待ち」グループ内の通知/判断待ち課題を切替え、Rust IPC から queue SQLite / RESULTS / notifications を操作</td><td>localhost HTTP listener を持たず、WebView2 の internal IPC を使う。tablist は矢印キーと Home / End をサポート</td></tr>
       <tr><td>DEV / 通常の切替</td><td>同一 Windows named mutex、同一 SQLite state</td><td>複数起動不可。DEV 起動時のみ通常版を WM_CLOSE で終了させて mutex を引継ぐ</td></tr>
     </tbody></table></div>
     <h2>負荷・実行制限</h2>

@@ -8,32 +8,61 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div><span class="mark">KD</span><div class="brand-copy"><div class="brand-title"><strong>KASUGAI Devin</strong><span id="dev-badge" class="dev-badge" hidden>DEV</span></div><small>LOCAL TASK ORCHESTRATOR</small></div></div>
-    <button id="refresh">更新</button>
-  </header>
-  <main>
-    <section class="welcome">
-      <p class="eyebrow">MAIN AI × TASK QUEUE</p>
-      <h1>課題を整え、<em>一つずつ。</em></h1>
-      <p>実装と検証はメイン AI。キューは順番・状態・引き継ぎを管理します。</p>
-      <div class="next">
-        <div><small>NEXT PRIORITY</small><b id="next-title">読み込み中…</b><span id="next-meta"></span></div>
-        <button id="claim">次の課題を確保</button>
-      </div>
-    </section>
-    <section class="notifications">
-      <div class="section-head"><div><p class="eyebrow">NEEDS USER</p><h2>確認待ち</h2></div><span id="notification-count">0件</span></div>
-      <p id="notifications-empty" class="empty">未読通知はありません。</p>
-      <ul id="notifications"></ul>
-    </section>
-    <section class="workspace">
-      <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><div class="head-actions"><button id="import-results">RESULTS 取込</button><button class="primary" id="add">＋ 課題を追加</button></div></div>
-      <div class="filters" id="counts"></div>
-      <div class="table-wrap"><table><thead><tr><th>状態</th><th>出所</th><th>重大度</th><th>対象</th><th>課題</th><th>操作</th></tr></thead><tbody id="tasks"></tbody></table></div>
-      <p id="empty" class="empty" hidden>課題キューは空です。新しい依頼を登録してください。</p>
-    </section>
-    <footer><span id="db-location"></span><span>終了時に管理対象プロセスを停止 / ローカル待受ポートなし</span></footer>
+  <main class="app-layout">
+    <aside class="app-sidebar">
+      <header class="sidebar-brand">
+        <div class="sidebar-brand-row"><span class="mark">KD</span><div class="brand-copy"><div class="brand-title"><strong>KASUGAI Devin</strong><span id="dev-badge" class="dev-badge" hidden>DEV</span></div><small>LOCAL TASK ORCHESTRATOR</small></div></div>
+        <button id="refresh">更新</button>
+      </header>
+      <nav id="main-tabs" class="side-tabs" role="tablist" aria-label="メイン画面" aria-orientation="vertical">
+        <button id="tab-overview" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0"><span>概要</span></button>
+        <button id="tab-queue" role="tab" aria-selected="false" aria-controls="panel-queue" tabindex="-1"><span>課題一覧</span><span id="tab-queue-count" class="tab-count">0</span></button>
+        <div class="nav-group-label" role="presentation">確認待ち</div>
+        <button id="tab-notifications" role="tab" aria-selected="false" aria-controls="panel-notifications" tabindex="-1"><span>通知</span><span id="tab-notification-count" class="tab-count">0</span></button>
+        <button id="tab-needs-user" role="tab" aria-selected="false" aria-controls="panel-needs-user" tabindex="-1"><span>判断待ちの課題</span><span id="tab-waiting-count" class="tab-count">0</span></button>
+      </nav>
+    </aside>
+    <div class="panel-content">
+      <section id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+        <section class="welcome">
+          <p class="eyebrow">MAIN AI × TASK QUEUE</p>
+          <h1>課題を整え、<em>一つずつ。</em></h1>
+          <p>実装と検証はメイン AI。キューは順番・状態・引き継ぎを管理します。</p>
+          <div class="next">
+            <div><small>NEXT PRIORITY</small><b id="next-title">読み込み中…</b><span id="next-meta"></span></div>
+            <button id="claim">次の課題を確保</button>
+          </div>
+        </section>
+        <div class="summary-grid" aria-label="課題の概要">
+          <article class="summary-card"><span>実行候補</span><strong id="overview-ready">0</strong></article>
+          <article class="summary-card"><span>実行中</span><strong id="overview-running">0</strong></article>
+          <article class="summary-card"><span>確認待ち</span><strong id="overview-needs-user">0</strong></article>
+        </div>
+      </section>
+      <section id="panel-queue" class="tab-panel" role="tabpanel" aria-labelledby="tab-queue" tabindex="0" hidden>
+        <section class="workspace">
+          <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><div class="head-actions"><button id="import-results">RESULTS 取込</button><button class="primary" id="add">＋ 課題を追加</button></div></div>
+          <div class="filters" id="counts"></div>
+          <div class="table-wrap"><table><thead><tr><th>状態</th><th>出所</th><th>重大度</th><th>対象</th><th>課題</th><th>操作</th></tr></thead><tbody id="tasks"></tbody></table></div>
+          <p id="empty" class="empty" hidden>課題キューは空です。新しい依頼を登録してください。</p>
+        </section>
+      </section>
+      <section id="panel-notifications" class="tab-panel" role="tabpanel" aria-labelledby="tab-notifications" tabindex="0" hidden>
+        <section class="notifications">
+          <div class="section-head"><div><p class="eyebrow">NEEDS USER</p><h2>通知</h2></div><span id="notification-count">0件</span></div>
+          <p id="notifications-empty" class="empty">未読通知はありません。</p>
+          <ul id="notifications"></ul>
+        </section>
+      </section>
+      <section id="panel-needs-user" class="tab-panel" role="tabpanel" aria-labelledby="tab-needs-user" tabindex="0" hidden>
+        <section class="waiting-tasks">
+          <div class="section-head"><div><p class="eyebrow">ACTION REQUIRED</p><h2>判断待ちの課題</h2></div><span id="waiting-task-count">0件</span></div>
+          <p id="waiting-tasks-empty" class="empty">判断待ちの課題はありません。</p>
+          <ul id="waiting-tasks"></ul>
+        </section>
+      </section>
+      <footer><span id="db-location"></span><span>終了時に管理対象プロセスを停止 / ローカル待受ポートなし</span></footer>
+    </div>
   </main>
   <dialog id="add-dialog">
     <form method="dialog" id="add-form">

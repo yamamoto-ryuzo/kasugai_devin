@@ -4,8 +4,8 @@
 
 ## 未完了の課題
 - [ ] [origin:user] [severity:none] [priority:-100] Tauri にヘルプ画面を追加し、GitHub Docs と接続して表示する
-  - 状況: needs_user
-  - ユーザー確認: UIは実装済み。GitHub Docsの参照先owner/repoが未指定のため、接続先の指定待ち。旧queue.sqlite3内の曖昧run記録は現在の状態として扱わない。
+  - 状況: ready
+  - メモ: UIは実装済み。GitHub repo `yamamoto-ryuzo/kasugai_devin` (public) が作成されmappingが確定。ヘルプ画面をこのrepoのdocsへ接続する実装を進められる。旧queue.sqlite3内の曖昧run記録は現在の状態として扱わない。
 - [ ] [origin:verification] [severity:major] Tauri UI と ACP 実行を接続し、実 Devin session で承認・完了・needs_user・切断復帰を E2E 検証する
   - 状況: needs_user
   - ユーザー確認: 実Devin sessionを使うACP E2Eの明示承認待ち。承認前にsessionを起動・操作せず、許可UIも自動承認しない。
@@ -16,8 +16,8 @@
   - 状況: needs_user
   - ユーザー確認: インストーラー方式 (NSIS等) と署名方針 (未署名配布/署名証明書) の選択待ち。証明書や配布先は未指定。
 - [ ] [origin:verification] [severity:major] Tauri UI に GitHub Issue 同期を追加する
-  - 状況: needs_user
-  - ユーザー確認: CLIの `sync-github` によるRESULTS stagingと結果報告は実装済み。GUI stagingの対象owner/repo mappingが未指定で、実APIは未検証。対象mappingの指定待ち。
+  - 状況: ready
+  - メモ: CLIの `sync-github` によるRESULTS stagingと結果報告は実装済み。対象mappingは `yamamoto-ryuzo/kasugai_devin` に確定。残りはGUIからのIssue staging実装と実API確認。gh CLIは認証済み(`yamamoto-ryuzo`、repo scopeあり)。
 
 ## 完了した課題
 - [x] Tauri稼働中にRESULTSの状態変更が再取込projectionへ反映されない(調査の結果: 非再現/検証手順の問題) — 検証: UIAの生マウス座標クリックがDPI仮想化で外れていただけで、アプリ不具合ではない。UIA InvokePatternで「RESULTSを再取込」を実行すると `課題一覧6件 / 判断待ち課題5件 / RESULTS から 30件を同期しました` とRESULTSのneeds_user状態へ正しく一致した。import/upsertロジックは正常 (2026-12-05)

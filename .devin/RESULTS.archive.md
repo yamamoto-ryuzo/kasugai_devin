@@ -67,3 +67,8 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 ## 2026-12-05 — RESULTS reimport investigation (false alarm closed)
 
 - Suspected bug "reimport does not reflect RESULTS state changes" was disproven: the raw mouse-coordinate click used in verification missed the button due to DPI virtualization. Using the UIA InvokePattern on `import-results` synced correctly: queue showed 6 tasks / 5 needs_user and the toast `RESULTS から 30件を同期しました`, matching the ledger. No app code change was needed.
+
+## 2026-12-05 — GitHub repository created and pushed
+
+- Created public repo `yamamoto-ryuzo/kasugai_devin` (https://github.com/yamamoto-ryuzo/kasugai_devin) via `gh repo create --public --source . --remote origin --push`; visibility mirrors the other public kasugai-family repos.
+- Remote `origin/master` matches local HEAD. The owner/repo mapping for GitHub Docs help and Issue sync is now fixed as `yamamoto-ryuzo/kasugai_devin`; those two ledger items moved from `needs_user` to `ready`.

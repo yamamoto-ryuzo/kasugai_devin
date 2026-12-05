@@ -82,8 +82,14 @@ class QueueTest(unittest.TestCase):
 
         imported = import_results(self.store, results, str(self.root))
         self.assertEqual(len(imported), 2)
+        waiting_id, deferred_id = imported[0].id, imported[1].id
+        self.store.set_state(waiting_id, "needs_user", user_note="回答待ち")
+        self.store.set_state(deferred_id, "deferred", user_note="後日確認")
         self.assertEqual(len(import_results(self.store, results, str(self.root))), 2)
         self.assertEqual(len(self.store.list_tasks()), 2)
+        self.assertEqual(self.store.get(waiting_id).state, "needs_user")
+        self.assertEqual(self.store.get(waiting_id).user_note, "回答待ち")
+        self.assertEqual(self.store.get(deferred_id).state, "deferred")
 
     def test_handoff_includes_next_and_user_waiting(self):
         self.add("next-task")

@@ -52,6 +52,18 @@ class DocsTest(unittest.TestCase):
         self.assertRegex(css, r"body\s*\{[^}]*background:\s*#fff")
         self.assertRegex(css, r"#doc-nav\s*\{[^}]*background:\s*#fff")
 
+    def test_tauri_ui_avoids_browser_prompt_dialogs(self):
+        source = (ROOT / "src" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("prompt(", source)
+
+    def test_tauri_controls_have_stable_ids(self):
+        source = (ROOT / "src" / "index.html").read_text(encoding="utf-8")
+        controls = re.findall(r"<(?:button|input|textarea|select)\b[^>]*>", source)
+        self.assertTrue(controls)
+        for control in controls:
+            with self.subTest(control=control):
+                self.assertRegex(control, r"\bid=")
+
 
 if __name__ == "__main__":
     unittest.main()

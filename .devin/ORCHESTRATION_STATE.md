@@ -18,11 +18,21 @@
 ## 今回の検証
 
 - Rust unit tests: 3 passed
-- Python tests: 10 passed
+- Python tests: 12 passed
 - `cargo build --release`: success (`src-tauri/target/release/kasugai-devin.exe`)
-- Built EXE: started, WM_CLOSE returned exit code 0; no TCP listener while running or after exit.
+- Built EXE: WebView2 UI Automation completed add -> claim -> finish in a temporary DB; the task/run round-trip persisted as `done`/`completed`. WM_CLOSE returned exit code 0; no TCP listener while running or after exit.
+- WebView2 UIA also imported a temporary RESULTS.md task, set it to `needs_user`, and marked its generated notification read; SQLite confirmed the final state.
 - Pre-commit security hooks passed.
+- JavaScript `prompt()` calls were replaced with accessible HTML dialogs; the UI has stable element IDs.
+
+## Shared queue snapshot
+
+- ready: 0; running: 0; needs_user: 4; done: 1; blocked/deferred: 0; unread notifications: 4.
+- No active runs. The last run `R-8e648a1ca513` completed successfully: Tauri RESULTS import and notification list/read flow.
+- Human decisions: ACP live E2E (`results-3e0b8392d419`), Task Scheduler registration (`results-7f111e58eeca`), NSIS/signing (`results-825c612f5db6`), GitHub target repo mapping (`results-a3f88b631838`).
+- Human decisions: ACP live E2E (`results-3e0b8392d419`), Task Scheduler registration (`results-7f111e58eeca`), NSIS/signing (`results-825c612f5db6`).
+- Repo path for all queue records: `C:\devin\kasugai_devin`. No active run.
 
 ## 次の課題
 
-未完了項目・ブロッカーは `.devin/RESULTS.md` を正本として確認する。特に Tauri UI から ACP を実行する E2E、Task Scheduler の定期監視登録承認、RESULTS/GitHub import UI、NSIS installer は未完了。再開時は `AGENTS.md` と `.devin/skills/kasugai-orchestrator/SKILL.md`、対象 repo の `AGENTS.md` / `.devin/RESULTS.md` を先に読む。
+RESULTS markdown parser/SQLite upsert・notifications UI は実装/検証済み。GitHub UI 同期は認証方式と repo mapping 判断待ち。未完了項目・ブロッカーは `.devin/RESULTS.md` と shared SQLite queue を正本として確認する。再開時は `AGENTS.md` と `.devin/skills/kasugai-orchestrator/SKILL.md`、対象 repo の `AGENTS.md` / `.devin/RESULTS.md` を先に読む。Import は既存の `needs_user` / `deferred` state と user_note を維持する。

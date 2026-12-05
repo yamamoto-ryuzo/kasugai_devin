@@ -68,7 +68,7 @@ python -m task_queue watch-loop --interval 60
 
 ## Tauri / WebView2 / ポート
 
-メイン UI は `src-tauri/` の Rust + Tauri v2、画面描画は Windows WebView2 です。タスク操作は Tauri IPC から Rust コマンドを呼び、Python CLI と同じ SQLite (`KASUGAI_DEVIN_STATE_DIR`、既定 `C:\devin\.devin\task-queue`) を使います。
+メイン UI は `src-tauri/` の Rust + Tauri v2、画面描画は Windows WebView2 です。タスク操作は Tauri IPC から Rust コマンドを呼び、Python CLI と同じ SQLite (`KASUGAI_DEVIN_STATE_DIR`、既定 `C:\devin\.devin\task-queue`) を使います。Tauri UI はローカル RESULTS import と未読通知の表示/既読化にも対応します。GitHub Issue 同期は既存 Python CLI の明示コマンドを使います。
 
 アプリは HTTP サーバーを起動せず、TCP 待受ポートを持ちません。Tauri の内蔵 WebView2 IPC を使うため、終了時に解放するポート自体がありません。将来追加する ACP/補助プロセスは EXE が起動した子だけを終了時に停止します。**ポート番号から無関係な他アプリを強制終了することはしません。**
 

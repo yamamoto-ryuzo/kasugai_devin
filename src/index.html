@@ -22,8 +22,13 @@
         <button id="claim">次の課題を確保</button>
       </div>
     </section>
+    <section class="notifications">
+      <div class="section-head"><div><p class="eyebrow">NEEDS USER</p><h2>確認待ち</h2></div><span id="notification-count">0件</span></div>
+      <p id="notifications-empty" class="empty">未読通知はありません。</p>
+      <ul id="notifications"></ul>
+    </section>
     <section class="workspace">
-      <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><button class="primary" id="add">＋ 課題を追加</button></div>
+      <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><div class="head-actions"><button id="import-results">RESULTS 取込</button><button class="primary" id="add">＋ 課題を追加</button></div></div>
       <div class="filters" id="counts"></div>
       <div class="table-wrap"><table><thead><tr><th>状態</th><th>出所</th><th>重大度</th><th>対象</th><th>課題</th><th>操作</th></tr></thead><tbody id="tasks"></tbody></table></div>
       <p id="empty" class="empty" hidden>課題キューは空です。新しい依頼を登録してください。</p>
@@ -33,12 +38,32 @@
   <dialog id="add-dialog">
     <form method="dialog" id="add-form">
       <div class="dialog-head"><p class="eyebrow">NEW TASK</p><h2>課題を登録</h2></div>
-      <label>タイトル<input name="title" required maxlength="180"></label>
-      <label>対象リポジトリ<input name="repo" required placeholder="C:\devin\repo"></label>
-      <label>詳細・完了条件<textarea name="description" rows="4"></textarea></label>
-      <label>出所<select name="origin"><option value="user">ユーザー入力</option><option value="verification">検証派生</option><option value="system">システム</option></select></label>
-      <label>重大度<select name="severity"><option value="none">なし</option><option value="blocker">Blocker</option><option value="critical">Critical</option><option value="major">Major</option><option value="minor">Minor</option></select></label>
-      <div class="dialog-actions"><button value="cancel">キャンセル</button><button id="save-task" class="primary" value="default">登録</button></div>
+      <label for="add-title">タイトル<input id="add-title" name="title" required maxlength="180"></label>
+      <label for="add-repo">対象リポジトリ<input id="add-repo" name="repo" required placeholder="C:\devin\repo"></label>
+      <label for="add-description">詳細・完了条件<textarea id="add-description" name="description" rows="4"></textarea></label>
+      <label for="add-origin">出所<select id="add-origin" name="origin"><option value="user">ユーザー入力</option><option value="verification">検証派生</option><option value="system">システム</option></select></label>
+      <label for="add-severity">重大度<select id="add-severity" name="severity"><option value="none">なし</option><option value="blocker">Blocker</option><option value="critical">Critical</option><option value="major">Major</option><option value="minor">Minor</option></select></label>
+      <div class="dialog-actions"><button id="add-cancel" value="cancel">キャンセル</button><button id="save-task" class="primary" value="default">登録</button></div>
+    </form>
+  </dialog>
+  <dialog id="import-dialog">
+    <form method="dialog" id="import-form">
+      <div class="dialog-head"><p class="eyebrow">IMPORT TASKS</p><h2>RESULTS.md を取り込む</h2></div>
+      <label for="import-path">RESULTS.md の絶対パス<input id="import-path" name="path" required placeholder="C:\devin\repo\.devin\RESULTS.md"></label>
+      <label for="import-repo">対象リポジトリの絶対パス<input id="import-repo" name="repo" required placeholder="C:\devin\repo"></label>
+      <p class="form-note">未完了課題のみ取り込みます。既存 task の needs_user / deferred は保持されます。</p>
+      <div class="dialog-actions"><button id="import-cancel" value="cancel">キャンセル</button><button id="import-submit" class="primary" value="default">取り込む</button></div>
+    </form>
+  </dialog>
+  <dialog id="action-dialog">
+    <form method="dialog" id="action-form">
+      <div class="dialog-head"><p class="eyebrow">TASK ACTION</p><h2 id="action-title">課題を更新</h2></div>
+      <label id="action-label" for="action-note">確認事項</label>
+      <textarea id="action-note" rows="4"></textarea>
+      <div class="dialog-actions">
+        <button id="action-cancel" value="cancel">キャンセル</button>
+        <button id="action-submit" class="primary" value="default">記録</button>
+      </div>
     </form>
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>

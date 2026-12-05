@@ -15,6 +15,8 @@ python -m task_queue --help</pre>
       <tr><td><code>finish-run</code></td><td>run の終端と task state を反映</td></tr>
       <tr><td><code>watch</code></td><td>heartbeat timeout を検査して stale run を回復</td></tr>
       <tr><td><code>import-results</code></td><td>repo RESULTS の未完了課題を取込</td></tr>
+      <tr><td>Tauri RESULTS 取込</td><td>画面から未完了チェックボックスを SQLite へ import</td></tr>
+      <tr><td>Tauri 通知</td><td>未読通知を表示し、確認後に既読化</td></tr>
     </tbody></table></div>
     <h2>State directory</h2>
     <p>既定 `C:\devin\.devin\task-queue`。`KASUGAI_DEVIN_STATE_DIR` で Rust UI と Python CLI 共通の DB ディレクトリを変更できます。SQLite/WAL、run ごとの結果とログ、handoff/notification Markdown は Git 管理対象外にします。</p>

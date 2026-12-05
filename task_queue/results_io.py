@@ -106,6 +106,9 @@ def import_results(store: TaskStore, path: str | Path, repo: str) -> list[Task]:
         if existing:
             task.attempts = existing.attempts
             task.created_at = existing.created_at
+            task.state = existing.state
+            task.user_note = existing.user_note
+            task.last_error = existing.last_error
         store.upsert_task(task)
         imported.append(task)
     return imported

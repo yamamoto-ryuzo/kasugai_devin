@@ -7,7 +7,9 @@
     <h2>Tauri GUI を起動</h2>
     <pre>cd C:\devin\kasugai_devin\src-tauri
 cargo run</pre>
-    <p>一覧、課題追加、次候補の原子的 claim、判断待ち整理ができます。Tauri は Python CLI と同じ SQLite ファイルを使い、現在は Rust コマンドから基本 queue 操作を提供します。</p>
+    <p>一覧、課題追加、次候補の原子的 claim、判断待ち整理、未完了項目の RESULTS.md 取込、通知の表示/既読化ができます。Tauri は Python CLI と同じ SQLite ファイルを使います。GitHub Issue 同期は認証を伴うため、現時点では Python CLI の明示コマンドで実行します。</p>
+    <h2>RESULTS 取込と通知</h2>
+    <ol><li>「RESULTS 取込」を選択。</li><li>`RESULTS.md` と対象リポジトリの絶対パスを入力して取込。</li><li>未完了チェックボックスだけが取り込まれ、再取込でも needs_user / deferred 状態は維持されます。</li><li>「確認待ち」のメッセージを読み、確認後に「確認済み」を押します。</li></ol>
     <h2>Windows EXE をビルド</h2>
     <p>Rust stable、Cargo、WebView2 Runtime が必要です。Windows 向け EXE は Cargo で生成します。</p>
     <pre>cargo build --release</pre>

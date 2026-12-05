@@ -1,6 +1,6 @@
 # RESULTS — 修正課題の引き継ぎ
 
-最終更新: 2026-12-05 / 更新者: KASUGAI Devin RESULTS SSOT 移行セッション
+最終更新: 2026-12-05 / 更新者: rate limit 自動再開の完了確認セッション
 
 ## 未完了の課題
 - [ ] [origin:verification] [severity:major] Tauri UI に GitHub Issue 同期を追加する
@@ -209,7 +209,7 @@
   - 詳細: 調査中に発見: tests/test_queue.py に rate_limit retry/defer/auto-resume のテストが未コミットで追加されているが、task_queue/rate_limit.py、scheduler/store の対応実装がなくテストが import 時点で失敗する。前セッションの未登録作業と思われるため分離して記録。
 
 
-  - 検証: rate_limit.py は commit ed26acd に復元済みで、未反映だった scheduler/store/CLI/handoff/docs/tests を確認。Python 38件、Rust 10件、install-auto-resume --print-only の生成確認に成功。
+  - 検証: rate_limit.py は commit ed26acd に復元済みで、未反映だった scheduler/store/CLI/handoff/docs/tests を確認。2026-12-05 に再確認: Python 39件、Rust 10件、cargo fmt --check、release build、pre-commit成功。install-auto-resume --print-only と docs/use/1-7 ブラウザ表示確認に成功。
 
 
 

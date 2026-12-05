@@ -2,6 +2,8 @@
 
 課題を集約・優先順位付けし、**メイン AI の課題解決スキルが1件ずつ継続処理する**ためのオーケストレーション基盤です。
 
+**ドキュメント (GitHub Pages): https://yamamoto-ryuzo.github.io/kasugai_devin/**
+
 ## システムの基本
 
 1. **メイン AI + スキルが主役**: `run-next-task` / `run-all-tasks` が課題を実装・検証する。課題ごとに独立した作業コンテキストを使う。
@@ -78,7 +80,8 @@ DEV 起動は `cargo run` または `KASUGAI_DEVIN_MODE=dev` で判定し、タ�
 
 ## ドキュメント
 
-- [ユーザーマニュアル (HTML)](docs/index.html) — Canvas と同じく用途別の「使い方」と「技術資料」を nav から参照
+- [ユーザーマニュアル (GitHub Pages)](https://yamamoto-ryuzo.github.io/kasugai_devin/) — `master` ブランチの `docs/` から自動公開。Canvas と同じく用途別の「使い方」と「技術資料」を nav から参照
+- [ユーザーマニュアル (HTML)](docs/index.html) — ローカル参照用
 - [全体設計と運用モデル](docs/architecture.md)
 - [キュー・優先順位・状態遷移](docs/queue-policy.md)
 - [既存スキル統合と処理方法](docs/skills-integration.md)

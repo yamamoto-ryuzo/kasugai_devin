@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-4 判断待ち・通知 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 04</div><h1>判断待ち・通知</h1><p>確認が必要な課題は止めずに保留し、質問が解決するまで他の実行可能課題を処理します。</p></header>
+  <article class="article-body">
+    <h2>判断待ちにする条件</h2>
+    <ul><li>受け入れ条件が複数解釈でき、実装選択で結果が変わる。</li><li>ACP の操作許可を人が判断する必要がある。</li><li>実データ・認証・外部アカウントなど、AI が安全に補えない情報が不足。</li><li>push / release / deploy / 破壊的操作など、ユーザー承認が必要。</li></ul>
+    <h2>質問の書き方</h2>
+    <p>質問、最低2つの選択肢、各選択の影響、推奨案 (あれば) を記録します。質問を曖昧な「どうしますか」で終わらせず、ユーザーが短く回答できる形にします。</p>
+    <pre>python -m task_queue needs-user TASK-ID `
+  --note "A: 既存形式を維持 / B: 新形式へ移行。Bは旧データ更新が必要。推奨: A"</pre>
+    <h2>通知を見る・回答後に再開</h2>
+    <pre>python -m task_queue notifications
+python -m task_queue ready TASK-ID --note "ユーザー回答: A"</pre>
+    <p>初期版の通知先はローカル GUI と `USER_NOTIFICATIONS.md` です。メールや Teams への自動送信はしません。回答を受けた後に該当課題を ready に戻します。</p>
+    <div class="callout"><strong>処理は継続:</strong> needs_user に移した課題は次候補から除外されます。キューにほかの ready 課題があれば main AI はそちらへ進めます。</div>
+    <p><a href="1-5-引き継ぎ.html">次へ: 停止後の再開 →</a></p>
+  </article>
+</main></div></body></html>

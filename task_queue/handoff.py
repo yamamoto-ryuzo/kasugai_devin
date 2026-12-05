@@ -1,0 +1,110 @@
+"""Generate a compact orchestration handoff for a fresh main-AI session."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .models import Task, priority_rank, utcnow
+from .scheduler import eligible_tasks, queue_summary
+from .store import TaskStore
+
+
+def _task_line(t: Task) -> str:
+    bits = [t.id, f"origin={t.origin}", f"severity={t.severity}", f"state={t.state}", f"repo={t.repo}"]
+    return f"- `{t.id}` {t.title} ({', '.join(bits[1:])})"
+
+
+def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
+    summary = queue_summary(store)
+    ready = eligible_tasks(store)[:20]
+    running = store.list_tasks(states=["running"])
+    needs_user = sorted(store.list_tasks(states=["needs_user"]), key=lambda t: (priority_rank(t), t.priority, t.created_at))
+    blocked = store.list_tasks(states=["blocked"])[:10]
+    completed = store.conn.execute(
+        """
+        SELECT r.run_id, r.finished_at, r.summary, t.id, t.title
+        FROM runs r JOIN tasks t ON t.id=r.task_id
+        WHERE r.status='completed'
+        ORDER BY r.finished_at DESC LIMIT 5
+        """
+    ).fetchall()
+    lines = [
+        "# KASUGAI Devin オーケストレーション引き継ぎ",
+        "",
+        f"生成時刻: {utcnow()} / 理由: {reason}",
+        "",
+        "このファイルは、メイン AI のコンテキスト超過・セッション停止・手動クリア後に、",
+        "新しいメイン AI セッションへオーケストレーション状態を引き継ぐための正本ビューです。",
+        "SQLite キューが機械正本、各リポジトリの `.devin/RESULTS.md` が作業台帳です。",
+        "",
+        "## 新しいメイン AI への最初の指示",
+        "",
+        "1. このファイルと、対象リポジトリの `AGENTS.md` / `.devin/RESULTS.md` / `.devin/RESULTS.archive.md` を読む。",
+        "2. 既存スキル `run-next-task` を使い、下記『次に実行すべき課題』の先頭だけを処理する。",
+        "3. 完了後は結果を `.devin/RESULTS.md` と `python -m task_queue done|block|needs-user` に反映する。",
+        "4. 人の判断が必要な場合は課題を `needs_user` にし、通知して次の課題へ進める。",
+        "5. 長い作業ログはここへ貼らず、ログファイルパスだけを残す。",
+        "",
+        "## キュー概要",
+        "",
+        " | ".join(f"{k}={v}" for k, v in summary.items()),
+        "",
+        "## 実行中または中断可能性のある課題",
+        "",
+    ]
+    if running:
+        for t in running:
+            lines.append(_task_line(t))
+            if t.last_error:
+                lines.append(f"  - 直近エラー: {t.last_error}")
+    else:
+        lines.append("- なし")
+    lines += ["", "## 次に実行すべき課題(優先順位順)"]
+    if ready:
+        for i, t in enumerate(ready, 1):
+            lines.append(f"{i}. `{t.id}` {t.title}")
+            lines.append(f"   - repo: `{t.repo}` / origin: {t.origin} / severity: {t.severity} / mode: {t.execution_mode}")
+            if t.description:
+                lines.append(f"   - 概要: {t.description[:400].replace(chr(10), ' / ')}")
+            if t.verification:
+                lines.append(f"   - 検証: {t.verification[:300]}")
+    else:
+        lines.append("- 実行可能な課題はありません")
+    lines += ["", "## ユーザー判断待ち(自動実行から除外中)"]
+    if needs_user:
+        for t in needs_user:
+            lines.append(_task_line(t))
+            lines.append(f"  - 確認事項: {t.user_note or t.last_error or '詳細は RESULTS.md'}")
+    else:
+        lines.append("- なし")
+    lines += ["", "## ブロック中"]
+    if blocked:
+        for t in blocked:
+            lines.append(_task_line(t))
+            if t.last_error:
+                lines.append(f"  - blocker: {t.last_error}")
+    else:
+        lines.append("- なし")
+    lines += ["", "## 直近の完了"]
+    if completed:
+        for row in completed:
+            lines.append(f"- `{row['id']}` {row['title']} — {row['summary'] or '完了'} ({row['finished_at']})")
+    else:
+        lines.append("- なし")
+    lines += [
+        "",
+        "## オーケストレーターの制約",
+        "",
+        "- 同時に実行する課題は 1 件だけ。並列実行しない。",
+        "- ユーザー入力課題は検証派生課題より先。検証派生課題は blocker > critical > major > minor。",
+        "- `needs_user` は優先順位を後退させた状態であり、破棄ではない。回答後に `ready` へ戻す。",
+        "- 1 課題の自動再試行は最大 `max_attempts` 回。同じ失敗の無限ループを禁止。",
+        "- 破壊操作・push・リリース・パッケージ更新はタスクに明示がある場合のみ。",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def write_handoff(store: TaskStore, path: str | Path, *, reason: str = "manual") -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(build_handoff(store, reason=reason), encoding="utf-8")
+    return path

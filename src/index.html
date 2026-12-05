@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+  <title>KASUGAI Devin</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="mark">KD</span><div><strong>KASUGAI Devin</strong><small>LOCAL TASK ORCHESTRATOR</small></div></div>
+    <button id="refresh">更新</button>
+  </header>
+  <main>
+    <section class="welcome">
+      <p class="eyebrow">MAIN AI × TASK QUEUE</p>
+      <h1>課題を整え、<em>一つずつ。</em></h1>
+      <p>実装と検証はメイン AI。キューは順番・状態・引き継ぎを管理します。</p>
+      <div class="next">
+        <div><small>NEXT PRIORITY</small><b id="next-title">読み込み中…</b><span id="next-meta"></span></div>
+        <button id="claim">次の課題を確保</button>
+      </div>
+    </section>
+    <section class="workspace">
+      <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><button class="primary" id="add">＋ 課題を追加</button></div>
+      <div class="filters" id="counts"></div>
+      <div class="table-wrap"><table><thead><tr><th>状態</th><th>出所</th><th>重大度</th><th>対象</th><th>課題</th><th>操作</th></tr></thead><tbody id="tasks"></tbody></table></div>
+      <p id="empty" class="empty" hidden>課題キューは空です。新しい依頼を登録してください。</p>
+    </section>
+    <footer><span id="db-location"></span><span>終了時に管理対象プロセスを停止 / ローカル待受ポートなし</span></footer>
+  </main>
+  <dialog id="add-dialog">
+    <form method="dialog" id="add-form">
+      <div class="dialog-head"><p class="eyebrow">NEW TASK</p><h2>課題を登録</h2></div>
+      <label>タイトル<input name="title" required maxlength="180"></label>
+      <label>対象リポジトリ<input name="repo" required placeholder="C:\devin\repo"></label>
+      <label>詳細・完了条件<textarea name="description" rows="4"></textarea></label>
+      <label>出所<select name="origin"><option value="user">ユーザー入力</option><option value="verification">検証派生</option><option value="system">システム</option></select></label>
+      <label>重大度<select name="severity"><option value="none">なし</option><option value="blocker">Blocker</option><option value="critical">Critical</option><option value="major">Major</option><option value="minor">Minor</option></select></label>
+      <div class="dialog-actions"><button value="cancel">キャンセル</button><button id="save-task" class="primary" value="default">登録</button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

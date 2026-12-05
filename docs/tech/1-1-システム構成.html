@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-1 システム構成 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>技術資料</span></div>
+  <header class="article-head"><div class="eyebrow">TECH / 01</div><h1>システム構成</h1><p>main AI は解決を担当し、Rust + Tauri v2 desktop app は整理・監視・状態共有を担当します。</p></header>
+  <article class="article-body">
+    <h2>責務分離</h2>
+    <div class="table-wrap"><table><thead><tr><th>構成要素</th><th>正本/責務</th><th>失敗時</th></tr></thead><tbody>
+      <tr><td>Main AI + skills</td><td>実装、検証、完了判定</td><td>handoff から新しい session で復帰</td></tr>
+      <tr><td>Queue / SQLite</td><td>課題、順位、実行試行、通知</td><td>SQLite WAL とバックアップ対象</td></tr>
+      <tr><td>Watchdog</td><td>heartbeat timeout と stale run 検知</td><td>次回起動時に1回復旧可能</td></tr>
+      <tr><td>Markdown</td><td>人間の引き継ぎと repo ごとの課題詳細</td><td>手動確認・修復可能</td></tr>
+      <tr><td>ACP</td><td>任意の直接 Devin 接続</td><td>無効でも queue と main AI は継続</td></tr>
+      <tr><td>Tauri + WebView2</td><td>Rust IPC から queue SQLite を操作</td><td>localhost HTTP listener を持たず、WebView2 の internal IPC を使う</td></tr>
+    </tbody></table></div>
+    <h2>負荷・実行制限</h2>
+    <ul><li>既定同時実行数は1。課題間で重複編集しない。</li><li>ACP は常時起動せず、ユーザーが明示選択した場合のみ使用。</li><li>GitHub Issue の取得も手動同期のみ。</li><li>watchdog は process を強制終了しない。dirty worktree なら自動再実行せず通知。</li><li>最大試行数を超えた課題は blocked にし、無限再試行しない。</li></ul>
+    <h2>永続データ</h2>
+    <p>SQLite は状態のみを保持し、大きな会話やログは DB に入れません。引き継ぎ用の `ORCHESTRATION_STATE.md` と、人への質問を集める `USER_NOTIFICATIONS.md` は同じ state directory に生成します。Rust UI と Python CLI は互換 schema を共有し、既定 DB は `C:\devin\.devin\task-queue\queue.sqlite3` です。</p>
+    <p>設計の Markdown 正本: <a href="../architecture.md">architecture.md</a> / <a href="../handoff-and-watchdog.md">handoff-and-watchdog.md</a></p>
+  </article>
+</main></div></body></html>

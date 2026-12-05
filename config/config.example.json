@@ -1,0 +1,30 @@
+{
+  "stateDir": "C:/devin/.devin/task-queue",
+  "devinExe": "C:/Users/ryu.RYU-NOTE/AppData/Local/Programs/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe",
+  "maxConcurrentTasks": 1,
+  "heartbeatTimeoutSec": 1200,
+  "cooldownSec": 30,
+  "maxTasksPerRun": 5,
+  "quietHours": [],
+  "autoAllowCommands": [
+    "git status",
+    "git diff",
+    "git log",
+    "python -m unittest",
+    "python -m pytest",
+    "npm test",
+    "npm run test",
+    "cargo test",
+    "cargo check"
+  ],
+  "repos": {
+    "C:/devin/kasugai_canvas": {
+      "github": "yamamoto-ryuzo/kasugai_canvas",
+      "results": "C:/devin/kasugai_canvas/.devin/RESULTS.md"
+    },
+    "C:/devin/qgis_live_harness": {
+      "github": "yamamoto-ryuzo/qgis_live_harness",
+      "results": "C:/devin/qgis_live_harness/.devin/RESULTS.md"
+    }
+  }
+}

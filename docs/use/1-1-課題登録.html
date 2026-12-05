@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-1 課題を登録する — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 01</div><h1>課題を登録する</h1><p>新しい依頼を、実装できる大きさと明確な完了条件に整理してキューへ追加します。</p></header>
+  <article class="article-body">
+    <h2>1. まず対象を決める</h2>
+    <p>課題には対象リポジトリの絶対パスが必要です。複数 repo にまたがる場合は主たる実装先を設定し、別 repo には関連先を記録します。要件が確定していない場合は無理に ready にせず inbox に入れます。</p>
+    <h2>2. GUI から登録</h2>
+    <ol><li><code>python -m task_queue gui</code> を起動。</li><li>「課題を追加」を押し、タイトル・repo・概要/完了条件を入力。</li><li>登録後、一覧で出所が <code>user</code>、状態が <code>ready</code> であることを確認。</li></ol>
+    <h2>3. CLI から登録</h2>
+    <pre>python -m task_queue add "ポータルの読み込みを改善" `
+  --repo C:\devin\kasugai_canvas `
+  --description "現在の挙動と期待する挙動を記載" `
+  --acceptance "更新後に既存プロジェクトも再生できる" `
+  --verification "関連テストと Playwright で確認"</pre>
+    <p>ユーザー入力課題は通常の検証派生課題より先です。緊急と明示した場合だけ <code>--urgent</code> を付けます。優先度の乱用で既存順を壊さないため、通常は指定しません。</p>
+    <div class="callout"><strong>GitHub Issue:</strong> Issue を自動で実行しません。対象 issue に <code>devin-ready</code> ラベルを付け、必要な場合に限り <code>sync-github</code> を実行します。</div>
+    <h2>重複・分割</h2>
+    <p>同じ完了条件を複数課題へ重複登録しないでください。調査・実装・重い統合検証を別々に動かす必要がある場合だけ分割し、依存順を記録します。</p>
+    <p><a href="1-2-優先順位.html">次へ: 優先順位と状態 →</a></p>
+  </article>
+</main></div></body></html>

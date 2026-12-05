@@ -1,0 +1,37 @@
+"""Deterministic task selection."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from .models import Task, sort_key
+from .store import TaskStore
+
+
+def _parse_time(text: str) -> datetime | None:
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def is_due(task: Task, now: datetime | None = None) -> bool:
+    now = now or datetime.now(timezone.utc)
+    until = _parse_time(task.defer_until)
+    return until is None or until <= now
+
+
+def eligible_tasks(store: TaskStore) -> list[Task]:
+    tasks = [t for t in store.list_tasks(states=["ready"]) if is_due(t) and store.dependencies_done(t)]
+    return sorted(tasks, key=sort_key)
+
+
+def next_task(store: TaskStore) -> Task | None:
+    tasks = eligible_tasks(store)
+    return tasks[0] if tasks else None
+
+
+def queue_summary(store: TaskStore) -> dict[str, int]:
+    states = ["inbox", "ready", "running", "needs_user", "blocked", "deferred", "done", "cancelled"]
+    return {s: len(store.list_tasks(states=[s])) for s in states}

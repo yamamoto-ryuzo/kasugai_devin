@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-6 GUI / EXE / ACP — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 06</div><h1>GUI / EXE / ACP</h1><p>補助アプリは課題キューの操作面。実装の主役はメイン AI。ACP は明示操作した場合だけ接続します。</p></header>
+  <article class="article-body">
+    <h2>Tauri GUI を起動</h2>
+    <pre>cd C:\devin\kasugai_devin\src-tauri
+cargo run</pre>
+    <p>一覧、課題追加、次候補の原子的 claim、判断待ち整理ができます。Tauri は Python CLI と同じ SQLite ファイルを使い、現在は Rust コマンドから基本 queue 操作を提供します。</p>
+    <h2>Windows EXE をビルド</h2>
+    <p>Rust stable、Cargo、WebView2 Runtime が必要です。Windows 向け EXE は Cargo で生成します。</p>
+    <pre>cargo build --release</pre>
+    <p>生成先は <code>src-tauri\target\release\kasugai-devin.exe</code>。NSIS インストーラーと自動更新バンドルはまだ検証していません。</p>
+    <h2>ACP を使う場合</h2>
+    <p>ACP は Devin を常時起動する仕組みではありません。現時点では Python CLI から明示的に <code>python -m task_queue run-one --execute</code> を指定する開発経路です。Tauri UI から ACP を起動する操作はまだありません。</p>
+    <div class="callout"><strong>終了とポート:</strong> Tauri UI は HTTP サーバーを持たず、localhost の TCP 待受ポートを開きません。WebView2 は Tauri IPC を使います。終了時に EXE が起動した管理対象 process があれば停止しますが、ポート番号だけを頼りに他アプリを kill しません。</div>
+  </article>
+</main></div></body></html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-2 キューと優先順位 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>技術資料</span></div>
+  <header class="article-head"><div class="eyebrow">TECH / 02</div><h1>キューと優先順位</h1><p>順位は Python の明示ルールで決まり、SQLite に保存した状態から選びます。</p></header>
+  <article class="article-body">
+    <h2>キーと起源</h2>
+    <p>task は一意 ID、title、repo、origin、severity、state、priority、execution mode、依存課題、検証内容、最大試行数を持ちます。起源は <code>user</code> / <code>verification</code> / <code>system</code>。</p>
+    <h2>ソート契約</h2>
+    <pre>urgent user
+ordinary user
+verification blocker
+verification critical
+verification major
+verification minor / none
+system</pre>
+    <p>帯域内ソートは数値 priority 昇順、created_at 昇順、ID 昇順です。実装は `task_queue/models.py:priority_rank/sort_key` が正本。</p>
+    <h2>状態遷移と依存</h2>
+    <p>自動候補は `state=ready` かつ defer_until が期限内で、依存 task がすべて done の項目です。needs_user、blocked、deferred は別の ready 課題を妨げません。</p>
+    <h2>インポート契約</h2>
+    <ul><li>RESULTS.md の未完了 `- [ ]` を取り込む。タグ無しは verification/major 扱い。</li><li>タグ `[origin:user]`、`[severity:blocker]`、`[mode:attended]` などで分類を指定。</li><li>GitHub Issue は `devin-ready` が必須。`devin-skip` が優先して除外。</li><li>Issue unique key は `github_repo + issue number`。</li></ul>
+    <p>完全な規約: <a href="../queue-policy.md">queue-policy.md</a></p>
+  </article>
+</main></div></body></html>

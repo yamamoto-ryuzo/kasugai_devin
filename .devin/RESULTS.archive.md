@@ -72,3 +72,9 @@ Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2
 
 - Created public repo `yamamoto-ryuzo/kasugai_devin` (https://github.com/yamamoto-ryuzo/kasugai_devin) via `gh repo create --public --source . --remote origin --push`; visibility mirrors the other public kasugai-family repos.
 - Remote `origin/master` matches local HEAD. The owner/repo mapping for GitHub Docs help and Issue sync is now fixed as `yamamoto-ryuzo/kasugai_devin`; those two ledger items moved from `needs_user` to `ready`.
+
+## 2026-12-05 — GitHub Pages enabled
+
+- Enabled Pages on `yamamoto-ryuzo/kasugai_devin`: source `master` `/docs`, legacy build. Added `docs/.nojekyll` so HTML manuals are served as-is (the first Jekyll build errored; `.nojekyll` build succeeded).
+- Verified live: https://yamamoto-ryuzo.github.io/kasugai_devin/ returns HTTP 200 with the correct title; `nav.js`, `style.css`, `use/1-6-GUIとACP.html`, `tech/1-2-キュー仕様.html` all return 200.
+- README now links to the Pages manual both in the header and in the documentation section. Commits `c9ab062` and `c1bbc78` pushed.

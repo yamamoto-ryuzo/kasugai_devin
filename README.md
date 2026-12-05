@@ -49,11 +49,11 @@ python -m task_queue finish-run R-... --status completed --summary "実装・検
 
 ## RESULTS.md / GitHub 連携
 
-- `.devin/RESULTS.md` は引き継ぎと既存スキル互換のビュー。SQLite が機械的なキュー正本です。
-- `python -m task_queue import-results PATH --repo REPO` で未完了課題を取り込めます。
+- 各 repo の `.devin/RESULTS.md` が課題・状態・完了の正本。EXE は複数 repo の RESULTS を集約し、SQLite は横断scheduler projection/実行履歴として使います。
+- `python -m task_queue import-results PATH --repo REPO` で RESULTS を scheduler projection に同期できます。課題追加・状態変更・完了は RESULTS に書き戻されます。
 - GitHub Issue は `devin-ready` ラベル付きだけを候補として取り込みます。人の承認なく Issue を勝手に実行しない設計です。
 - Issue ラベル `severity:blocker|critical|major|minor` と `priority:high|low|urgent` を使えます。
-- `python -m task_queue export-results PATH --repo REPO` は SQLite の状態を RESULTS 互換 Markdown に出します。
+- 完了した GitHub Issue の結果のみを `python -m task_queue report-github-result TASK-ID` でコメントします。Issue close/label変更はしません。
 
 ## 監視
 

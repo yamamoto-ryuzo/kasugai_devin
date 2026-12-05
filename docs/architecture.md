@@ -39,10 +39,10 @@ KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく
 |---|---|---|
 | メイン AI + 課題解決スキル | 実装・検証・成果判定 | 自由裁量で優先順位を入れ替える |
 | Rust + Tauri v2 EXE / WebView2 | 課題表示・入力・状態更新。Rust コマンドで SQLite を操作 | ローカル HTTP ポートを開く、並列で Devin を多数起動する |
-| Python CLI | 既存課題解決スキルとの互換、RESULTS/GitHub import-export、watchdog | Tauri UI と別の queue DB を作る |
-| SQLite | タスク/実行/通知の機械正本 | 人間向けの長い作業ログ保管 |
+| Python CLI | 既存課題解決スキルとの互換、RESULTS同期、GitHub Issue staging/result comment、watchdog | Tauri UI と別の queue DB を作る |
+| 各 repo の `.devin/RESULTS.md` | 課題一覧・標準状態・完了記録の正本 | repo 横断の優先順位計算・排他claim |
+| SQLite | repo 横断 scheduler projection、claim/run lease、試行履歴、通知・会話 | 独立した課題台帳、RESULTS と競合する状態 |
 | `ORCHESTRATION_STATE.md` | コンテキストクリア後の復元ビュー | SQLite と別に編集して正本化する |
-| 各リポジトリ `.devin/RESULTS.md` | 課題別作業引き継ぎ、既存スキル互換 | 全リポジトリ横断キューの正本 |
 | ACP | 必要時に EXE から Devin を呼ぶ接続方式 | 常時接続、判断を自動承認する仕組み |
 
 ## 負荷を抑える方針
@@ -57,10 +57,12 @@ KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく
 
 ## 正本の優先
 
-1. `task-queue/queue.sqlite3`: キュー状態と実行状態
-2. `<repo>/.devin/RESULTS.md`: 対象課題の具体的な作業/検証内容
+1. `<repo>/.devin/RESULTS.md`: 課題の存在・優先属性・標準状態・完了/検証記録
+2. `task-queue/queue.sqlite3`: RESULTS から同期した横断scheduler projectionと実行/通知の運用状態
 3. `ORCHESTRATION_STATE.md`: 上記をまとめた再開用スナップショット
 4. `USER_NOTIFICATIONS.md`: ユーザー判断・通知の未読一覧
+
+EXE は登録した各 repo の RESULTS を集約する唯一の操作画面です。GitHub は外部のIssue/結果台帳に限り、Issue を対象 repo の RESULTS に記録してから skill で処理し、完了後に結果だけを報告します。
 
 必要な長期ログは SQLite に詰めず、run ごとのログディレクトリへ置き、DB/Markdown にはパスだけ記録する。
 

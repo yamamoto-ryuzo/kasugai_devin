@@ -13,8 +13,9 @@ from task_queue.__main__ import cmd_watch
 from task_queue.config import db_path, handoff_path, load_config
 from task_queue.github_sync import sync_repo
 from task_queue.handoff import build_handoff
+from task_queue.github_sync import report_completed_result
 from task_queue.models import Task
-from task_queue.results_io import import_results, parse_results_md
+from task_queue.results_io import append_task_to_results, import_results, parse_results_md, results_task_id
 from task_queue.runner import permission_handler_factory, run_next_once
 from task_queue.scheduler import eligible_tasks, next_task
 from task_queue.store import TaskStore
@@ -152,6 +153,62 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.store.get(waiting_id).state, "needs_user")
         self.assertEqual(self.store.get(waiting_id).user_note, "回答待ち")
         self.assertEqual(self.store.get(deferred_id).state, "deferred")
+
+    def test_results_ledger_drives_states_and_receives_completion(self):
+        repo = self.root / "ledger-repo"
+        repo.mkdir()
+        title = "Ledger-owned task"
+        task = Task(
+            id=results_task_id(str(repo), title),
+            title=title,
+            repo=str(repo),
+            state="ready",
+            origin="user",
+            severity="none",
+        )
+        path = repo / ".devin" / "RESULTS.md"
+        append_task_to_results(task)
+        self.store.upsert_task(task)
+        self.store.set_state(task.id, "needs_user", user_note="Choose A or B")
+        self.assertIn("状況: needs_user", path.read_text(encoding="utf-8"))
+        self.assertEqual(import_results(self.store, path, str(repo))[0].state, "needs_user")
+
+        self.store.set_state(task.id, "done", summary="tests passed")
+        content = path.read_text(encoding="utf-8")
+        self.assertIn("## 完了した課題", content)
+        self.assertIn("- [x]", content)
+        self.assertIn("検証: tests passed", content)
+        self.assertEqual(self.store.get(task.id).state, "done")
+
+    def test_github_result_report_is_explicit_and_idempotent(self):
+        task = self.add(
+            "gh-example-project-42",
+            state="ready",
+            github_repo="example/project",
+            github_number=42,
+        )
+        run_id = self.store.start_run(task.id)
+        self.store.finish_run(run_id, "completed", summary="Verified locally")
+        self.store.set_state(task.id, "done", summary="Verified locally")
+        with patch("task_queue.github_sync.shutil.which", return_value="gh"), patch(
+            "task_queue.github_sync.subprocess.check_output", return_value='{"comments":[]}'
+        ), patch("task_queue.github_sync.subprocess.check_call") as post:
+            result = report_completed_result(self.store, task.id)
+        self.assertTrue(result["reported"])
+        post.assert_called_once()
+        self.assertIn("Verified locally", post.call_args.args[0][-1])
+        self.assertNotIn("close", post.call_args.args[0])
+        results_text = (Path(task.repo) / ".devin" / "RESULTS.md").read_text(encoding="utf-8")
+        self.assertIn(f"GitHub報告: コメント送信済 (run `{run_id}`)", results_text)
+
+        marker = f"<!-- kasugai-devin-result:{run_id} -->"
+        with patch("task_queue.github_sync.shutil.which", return_value="gh"), patch(
+            "task_queue.github_sync.subprocess.check_output",
+            return_value=json.dumps({"comments": [{"body": marker}]}),
+        ), patch("task_queue.github_sync.subprocess.check_call") as post:
+            result = report_completed_result(self.store, task.id)
+        self.assertFalse(result["reported"])
+        post.assert_not_called()
 
     def test_handoff_includes_next_and_user_waiting(self):
         self.add("next-task")

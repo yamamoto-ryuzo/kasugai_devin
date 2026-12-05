@@ -4,7 +4,18 @@
 
 ## このリポジトリの目的
 
-ユーザー課題を検証派生課題より先にし、検証課題は重大度順に処理する低負荷キューを提供する。実装/検証の主役は main AI と既存の課題解決 skills。補助 EXE は Rust + Tauri v2 + WebView2、データは Python CLI と共有 SQLite。
+ユーザー課題を検証派生課題より先にし、検証課題は重大度順に処理する低負荷オーケストレーションを提供する。実装/検証の主役は main AI と既存の課題解決 skills。各 repo の `.devin/RESULTS.md` が課題・状態・完了の正本。補助 EXE は登録済み repo の RESULTS を一画面へ集約し、Python CLI と共有 SQLite は横断scheduler projection/実行履歴に限定する。
+
+## RESULTS正本アーキテクチャ (2026-12-05)
+
+- 課題登録: GitHub Issue / user input → 対象 repo の `.devin/RESULTS.md` に先に記録 → SQLite projection に同期。
+- 実行: main AI が既存 `kasugai-orchestrator` / `run-next-task` skill を使い、共有 projection から1件だけclaimして処理する。Tauri は Devin Session を直接制御しない。
+- 状態/完了: EXE/skill の状態変更は対象 RESULTS に書き戻し、完了は `## 完了した課題` に検証要約付きで記録する。
+- GitHub: `report-github-result <task_id>` は対応Issueへ完了結果だけをコメントし、結果報告済みrunをRESULTSへ記録する。Issue close/label変更はしない。
+- 起動時は登録 repo の RESULTS を集約同期し、手動更新も同じ経路で再同期する。
+- 今回の実装: Python/Rust パーサーで標準状態・完了行を同期し、Tauri/CLIの追加・状態変更・完了をRESULTSへ書き戻す。GitHub報告は明示コマンドで冪等。
+- 今回の検証: Rust 7件、Python/docs 22件、`node --check src/app.js`、release build、pre-commit security hooks成功。GitHub報告APIはmockだけで未呼出。DEV EXEは既に稼働中のため停止/再起動しておらず、変更後のWebView2 UIAは未実施。
+- 人の判断は維持: GitHub owner/repo mappingと `R-1796444955291-1`（session/PID/prompt metadataなし）の処理は変更しない。
 
 ## 直近の構成
 
@@ -43,4 +54,4 @@
 
 ## 次の課題
 
-DEV/通常は Windows named mutex で単一起動し、DEV takeover を WebView2 UIA で検証済み。既存 Tauri は HTTP listener を持たない。確認待ちは詳細/通知/返信を展開でき、返信を共有 SQLite に保存してから再開可能。Devin Sessions の直接制御は未実装で、ACP E2E は明示承認待ち。未完了項目は `.devin/RESULTS.md` と shared SQLite queue を正本として確認する。再開時は `AGENTS.md` と `.devin/skills/kasugai-orchestrator/SKILL.md`、対象 repo の `AGENTS.md` / `.devin/RESULTS.md` を読む。
+DEV/通常は Windows named mutex で単一起動し、DEV takeover を WebView2 UIA で検証済み。既存 Tauri は HTTP listener を持たない。確認待ちは詳細/通知/返信を展開でき、返信を共有 SQLite に保存してから再開可能。Devin Sessions の直接制御は未実装で、ACP E2E は明示承認待ち。課題一覧・状態・完了は各 repo の `.devin/RESULTS.md` が正本、共有 SQLite は scheduler projection と実行履歴。再開時は `AGENTS.md` と `.devin/skills/kasugai-orchestrator/SKILL.md`、対象 repo の `AGENTS.md` / `.devin/RESULTS.md` を読む。

@@ -11,11 +11,11 @@ triggers:
 
 1. まず `C:\devin\.devin\task-queue\ORCHESTRATION_STATE.md` と対象 repo の `AGENTS.md` / `.devin/RESULTS.md` を読む。
 2. `python -m task_queue watch`、`status` で stale run / 重複着手の有無を確認。
-3. `python -m task_queue claim-next` から**1件だけ**受け取り、返された課題 ID に対応する内容だけを作業する。RESULTS.md の単純な先頭行を優先順位の代用にしない。
+3. 各 repo の `.devin/RESULTS.md` が課題一覧/完了の正本。SQLite は全 repo 横断の scheduler projection なので、`claim-next` から**1件だけ**受け取り、必ずその repo の RESULTS 項目を照合して作業する。RESULTS.md の単純な先頭行を優先順位の代用にしない。
 4. `run_subagent` の `subagent_general` をフォアグラウンドで1回だけ呼び、課題本文・repo rules・検証・結果書込み先を具体的に渡す。
 5. 子エージェントには、対象課題以外を混ぜないこと、`.devin/RESULTS.md` を更新すること、新規課題/回帰は別行で記録することを指示。
 6. 子エージェントの返答を鵜呑みにせず、結果ファイル/RESULTS、変更差分、軽量テストを独立確認。
-7. queue run を `finish-run` で completed / failed / needs_user に更新。保留は通知して次課題へ移る。
+7. 先に対象 repo の RESULTS に最終状態・検証結果を書き、`finish-run` で projection/run を同期。保留は通知して次課題へ移る。
 8. task が終わったら必ず `ORCHESTRATION_STATE.md` を最新化し、1件で停止する。
 
-GitHub Issue の完了コメント・クローズは repo の規約と明示権限に従う。未指示で push しない。
+GitHub 対応課題の完了後は config の repo mapping が一致するときだけ `report-github-result <task_id>` で結果をコメントする。Issue の close/label 変更や push はしない。

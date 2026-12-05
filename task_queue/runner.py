@@ -287,7 +287,7 @@ def run_next_once(store: TaskStore, cfg: dict[str, Any], *, execute: bool = Fals
         summary = str((result or {}).get("summary", ""))
         if status == "success":
             store.finish_run(run_id, "completed", summary=summary)
-            store.set_state(task.id, "done")
+            store.set_state(task.id, "done", summary=summary)
             return {"status": "done", "task": task, "response": response, "summary": summary}
         if status == "needs_user":
             question = str((result or {}).get("user_question") or summary or "ユーザー判断が必要です")

@@ -16,7 +16,7 @@
     <h2>通知を見る・回答後に再開</h2>
     <pre>python -m task_queue notifications
 python -m task_queue ready TASK-ID --note "ユーザー回答: A"</pre>
-    <p>初期版の通知先はローカル GUI と `USER_NOTIFICATIONS.md` です。メールや Teams への自動送信はしません。回答を受けた後に該当課題を ready に戻します。</p>
+    <p>初期版の通知先はローカル GUI と `USER_NOTIFICATIONS.md` です。メールや Teams への自動送信はしません。回答後は対象 repo の `.devin/RESULTS.md` に `状況: ready` を記録し、SQLite scheduler projection を同期して再開します。</p>
     <div class="callout"><strong>処理は継続:</strong> needs_user に移した課題は次候補から除外されます。キューにほかの ready 課題があれば main AI はそちらへ進めます。</div>
     <p><a href="1-5-引き継ぎ.html">次へ: 停止後の再開 →</a></p>
   </article>

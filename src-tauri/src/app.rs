@@ -290,11 +290,16 @@ struct ImportedResult {
     title: String,
     repo: String,
     description: String,
+    state: String,
+    has_source_state: bool,
     origin: String,
     severity: String,
     priority: i64,
     execution_mode: String,
     source_ref: String,
+    github_repo: String,
+    github_number: Option<i64>,
+    urgent: bool,
 }
 
 fn now() -> String {
@@ -331,6 +336,133 @@ fn register_repository_in_db(db: &Connection, repo: &str) -> Result<String, Stri
     )
     .map_err(|e| e.to_string())?;
     Ok(repo)
+}
+
+fn stable_results_id(repo: &str, title: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(repo.as_bytes());
+    hasher.update([0]);
+    hasher.update(title.as_bytes());
+    let digest = hasher.finalize();
+    format!(
+        "results-{}",
+        digest[..6]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
+fn ensure_results_file(repo: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(repo).join(".devin").join("RESULTS.md");
+    if !path.exists() {
+        let parent = path.parent().ok_or("RESULTS.md path has no parent")?;
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        fs::write(
+            &path,
+            "# RESULTS — 修正課題の引き継ぎ\n\n## 未完了の課題\n\n## 完了した課題\n",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(path)
+}
+
+fn write_task_to_results(
+    repo: &str,
+    title: &str,
+    description: &str,
+    origin: &str,
+    severity: &str,
+    priority: i64,
+    task_state: &str,
+    summary: &str,
+    user_note: &str,
+) -> Result<(), String> {
+    let path = ensure_results_file(repo)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if !lines.iter().any(|line| line == "## 未完了の課題") {
+        lines.extend(["".into(), "## 未完了の課題".into()]);
+    }
+    if !lines.iter().any(|line| line == "## 完了した課題") {
+        lines.extend(["".into(), "## 完了した課題".into()]);
+    }
+    let mut section = "";
+    let mut block_start: Option<usize> = None;
+    let mut found: Option<(usize, usize)> = None;
+    for index in 0..=lines.len() {
+        let line = lines.get(index).map(String::as_str).unwrap_or("");
+        if line.starts_with("## ") {
+            section = if line == "## 未完了の課題" || line == "## 完了した課題" {
+                line
+            } else {
+                ""
+            };
+        }
+        let is_item = section != "" && (line.starts_with("- [ ]") || line.starts_with("- [x]"));
+        if is_item || index == lines.len() || line.starts_with("## ") {
+            if let Some(start) = block_start.take() {
+                let raw = lines[start]
+                    .strip_prefix("- [ ]")
+                    .or_else(|| lines[start].strip_prefix("- [x]"))
+                    .unwrap_or("")
+                    .trim();
+                let (block_title, _) = clean_title_and_tags(raw);
+                if block_title == title {
+                    found = Some((start, index));
+                    break;
+                }
+            }
+            if is_item {
+                block_start = Some(index);
+            }
+        }
+    }
+    let completed = task_state == "done" || task_state == "cancelled";
+    let heading = if completed {
+        "## 完了した課題"
+    } else {
+        "## 未完了の課題"
+    };
+    let mut block = if let Some((start, end)) = found {
+        lines.drain(start..end).collect::<Vec<_>>()
+    } else {
+        vec![
+            format!("- [ ] [origin:{origin}] [severity:{severity}] [priority:{priority}] {title}"),
+            format!("  - 詳細: {}", description.replace('\n', " / ")),
+        ]
+    };
+    if block.is_empty() {
+        return Err("RESULTS task block is empty".to_string());
+    }
+    block[0] = if completed {
+        block[0].replacen("- [ ]", "- [x]", 1)
+    } else {
+        block[0].replacen("- [x]", "- [ ]", 1)
+    };
+    block.retain(|line| {
+        let nested = line.trim();
+        !nested.starts_with("- 状況:")
+            && !nested.starts_with("- status:")
+            && !nested.starts_with("- 検証:")
+            && !nested.starts_with("- ユーザー確認:")
+    });
+    block.push(format!("  - 状況: {task_state}"));
+    if !user_note.trim().is_empty() {
+        block.push(format!("  - ユーザー確認: {}", user_note.trim()));
+    }
+    if !summary.trim().is_empty() {
+        block.push(format!("  - 検証: {}", summary.trim()));
+    }
+    let heading_index = lines
+        .iter()
+        .position(|line| line == heading)
+        .unwrap_or_else(|| {
+            lines.push(heading.to_string());
+            lines.len() - 1
+        });
+    lines.splice(heading_index + 1..heading_index + 1, block);
+    fs::write(path, format!("{}\n", lines.join("\n"))).map_err(|e| e.to_string())
 }
 
 fn shared_state_dir() -> PathBuf {
@@ -436,7 +568,17 @@ fn clean_title_and_tags(raw: &str) -> (String, HashMap<String, String>) {
             .and_then(|value| value.strip_suffix(']'))
         {
             if let Some((key, value)) = tag.split_once(':') {
-                if ["origin", "severity", "mode", "priority"].contains(&key) {
+                if [
+                    "origin",
+                    "severity",
+                    "mode",
+                    "priority",
+                    "urgent",
+                    "github_repo",
+                    "github_number",
+                ]
+                .contains(&key)
+                {
                     tags.insert(key.to_string(), value.to_string());
                     continue;
                 }
@@ -499,31 +641,85 @@ fn build_imported_result(
         .unwrap_or(0);
     let status = fields.get("状況").or_else(|| fields.get("status"));
     let memo = fields.get("メモ").or_else(|| fields.get("memo"));
-    let description = match (status, memo) {
+    let status_state = status
+        .filter(|value| {
+            [
+                "inbox",
+                "ready",
+                "running",
+                "needs_user",
+                "blocked",
+                "deferred",
+                "done",
+                "cancelled",
+            ]
+            .contains(&value.as_str())
+        })
+        .cloned();
+    let status_note = if status_state.is_some() { None } else { status };
+    let description = match (status_note, memo) {
         (Some(status), Some(memo)) => format!("状況: {status}\nメモ: {memo}"),
         (Some(status), None) => format!("状況: {status}"),
         (None, Some(memo)) => format!("メモ: {memo}"),
         (None, None) => String::new(),
     };
+    let github_repo = tags.get("github_repo").cloned().unwrap_or_default();
+    let github_number = tags
+        .get("github_number")
+        .and_then(|value| value.parse::<i64>().ok());
     let mut hasher = Sha256::new();
     hasher.update(repo.as_bytes());
     hasher.update([0]);
     hasher.update(title.as_bytes());
     let digest = hasher.finalize();
-    let stable_id = digest[..6]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let stable_id = if !github_repo.is_empty() {
+        github_number
+            .map(|number| format!("gh-{}-{number}", github_repo.replace('/', "-")))
+            .unwrap_or_else(|| {
+                format!(
+                    "results-{}",
+                    digest[..6]
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                )
+            })
+    } else {
+        format!(
+            "results-{}",
+            digest[..6]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        )
+    };
+    let checkbox_done = fields
+        .get("_checkbox_state")
+        .is_some_and(|value| value == "done");
+    let has_source_state = status_state.is_some() || checkbox_done;
     Some(ImportedResult {
-        id: format!("results-{stable_id}"),
+        id: stable_id,
         title: title.clone(),
         repo: repo.to_string(),
         description,
+        state: status_state.unwrap_or_else(|| {
+            if checkbox_done {
+                "done".to_string()
+            } else {
+                "ready".to_string()
+            }
+        }),
+        has_source_state,
         origin: origin.to_string(),
         severity: severity.to_string(),
         priority,
         execution_mode: execution_mode.to_string(),
         source_ref: format!("{source_path}: {title}"),
+        github_repo,
+        github_number,
+        urgent: tags
+            .get("urgent")
+            .is_some_and(|value| value.eq_ignore_ascii_case("true")),
     })
 }
 
@@ -534,7 +730,7 @@ fn parse_results_file(path: &str, repo: &str) -> Result<Vec<ImportedResult>, Str
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let mut parsed = Vec::new();
     let mut current: Option<HashMap<String, String>> = None;
-    let mut in_open_section = false;
+    let mut section = "";
     let flush = |item: &mut Option<HashMap<String, String>>, output: &mut Vec<ImportedResult>| {
         if let Some(fields) = item.take() {
             if let Some(task) = build_imported_result(&fields, repo, path) {
@@ -545,10 +741,15 @@ fn parse_results_file(path: &str, repo: &str) -> Result<Vec<ImportedResult>, Str
     for line in text.lines() {
         if line.starts_with("## ") {
             flush(&mut current, &mut parsed);
-            in_open_section = line.trim() == "## 未完了の課題";
+            section = if line.trim() == "## 未完了の課題" || line.trim() == "## 完了した課題"
+            {
+                line.trim()
+            } else {
+                ""
+            };
             continue;
         }
-        if !in_open_section {
+        if section.is_empty() {
             continue;
         }
         if let Some(title) = line.strip_prefix("- [ ]") {
@@ -557,8 +758,12 @@ fn parse_results_file(path: &str, repo: &str) -> Result<Vec<ImportedResult>, Str
                 "title".to_string(),
                 title.trim().to_string(),
             )]));
-        } else if line.starts_with("- [x]") {
+        } else if let Some(title) = line.strip_prefix("- [x]") {
             flush(&mut current, &mut parsed);
+            current = Some(HashMap::from([
+                ("title".to_string(), title.trim().to_string()),
+                ("_checkbox_state".to_string(), "done".to_string()),
+            ]));
         } else if let Some(fields) = &mut current {
             let nested = line.trim();
             if let Some(entry) = nested.strip_prefix("- ") {
@@ -748,6 +953,9 @@ fn add_task(
     if title.is_empty() || repo.is_empty() {
         return Err("タイトルと対象リポジトリは必須です".to_string());
     }
+    if !PathBuf::from(&repo).is_dir() {
+        return Err("対象リポジトリのフォルダが見つかりません".to_string());
+    }
     let origin = origin.unwrap_or_else(|| "user".to_string());
     if !["user", "verification", "system"].contains(&origin.as_str()) {
         return Err("origin が不正です".to_string());
@@ -757,7 +965,18 @@ fn add_task(
         return Err("severity が不正です".to_string());
     }
     let created_at = now();
-    let id = new_id("T");
+    let id = stable_results_id(&repo, title);
+    write_task_to_results(
+        &repo,
+        title,
+        &description,
+        &origin,
+        &severity,
+        0,
+        "ready",
+        "",
+        "",
+    )?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     register_repository_in_db(&db, &repo)?;
     db.execute(
@@ -766,8 +985,8 @@ fn add_task(
             depends_on,required_resources,verification,acceptance,source_ref,github_repo,
             github_number,attempts,max_attempts,created_at,updated_at,defer_until,user_note,
             last_error,metadata
-         ) VALUES (?1,?2,?3,?4,?5,?6,'ready',0,'attended','[]','[]','','','tauri-ui','',NULL,0,2,?7,?7,'','','','{}')",
-        params![id, title, repo, description, origin, severity, created_at],
+         ) VALUES (?1,?2,?3,?4,?5,?6,'ready',0,'attended','[]','[]','','',?7,'',NULL,0,2,?8,?8,'','','','{}')",
+        params![id, title, repo, description, origin, severity, format!("{repo}/.devin/RESULTS.md: {title}"), created_at],
     )
     .map_err(|e| e.to_string())?;
     Ok(id)
@@ -794,14 +1013,18 @@ fn import_results_into_db(
             .execute(
                 "INSERT INTO tasks(
                     id,title,repo,description,origin,severity,state,priority,execution_mode,
-                    source_ref,created_at,updated_at,metadata
-                 ) VALUES(?1,?2,?3,?4,?5,?6,'ready',?7,?8,?9,?10,?10,'{}')
+                    source_ref,github_repo,github_number,created_at,updated_at,metadata
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14)
                  ON CONFLICT(id) DO UPDATE SET
                     title=excluded.title,repo=excluded.repo,description=excluded.description,
-                    origin=excluded.origin,severity=excluded.severity,priority=excluded.priority,
+                    origin=excluded.origin,severity=excluded.severity,
+                    state=CASE WHEN ?15 THEN excluded.state ELSE tasks.state END,
+                    priority=excluded.priority,
                     execution_mode=excluded.execution_mode,source_ref=excluded.source_ref,
+                    github_repo=excluded.github_repo,github_number=excluded.github_number,
+                    metadata=CASE WHEN excluded.metadata!='{}' THEN excluded.metadata ELSE tasks.metadata END,
                     updated_at=excluded.updated_at
-                 WHERE tasks.state NOT IN ('done','cancelled','running')",
+                 WHERE tasks.state!='running'",
                 params![
                     task.id,
                     task.title,
@@ -809,10 +1032,15 @@ fn import_results_into_db(
                     task.description,
                     task.origin,
                     task.severity,
+                    task.state,
                     task.priority,
                     task.execution_mode,
                     task.source_ref,
+                    task.github_repo,
+                    task.github_number,
                     timestamp
+                    ,if task.urgent { "{\"urgent\":true}" } else { "{}" },
+                    task.has_source_state
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -846,12 +1074,7 @@ fn import_repository_results(state: State<'_, AppState>, repo: String) -> Result
     if !root.is_dir() {
         return Err("指定したリポジトリのフォルダが見つかりません".to_string());
     }
-    let results_path = root.join(".devin").join("RESULTS.md");
-    if !results_path.is_file() {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        register_repository_in_db(&db, &repo)?;
-        return Err("このリポジトリに .devin/RESULTS.md がありません".to_string());
-    }
+    let results_path = ensure_results_file(&repo)?;
     let tasks = parse_results_file(&results_path.to_string_lossy(), &repo)?;
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     import_results_into_db(&mut db, &tasks, &repo)
@@ -940,7 +1163,41 @@ fn send_task_reply(
     resume: bool,
 ) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    send_task_reply_to_db(&mut db, &task_id, &message, resume)
+    let task_record: Option<(String, String, String, String, String, i64)> = db
+        .query_row(
+            "SELECT repo,title,description,origin,severity,priority FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((repo, title, description, origin, severity, priority)) = task_record else {
+        return Err("課題が見つかりません".to_string());
+    };
+    send_task_reply_to_db(&mut db, &task_id, &message, resume)?;
+    if resume {
+        write_task_to_results(
+            &repo,
+            &title,
+            &description,
+            &origin,
+            &severity,
+            priority,
+            "ready",
+            "",
+            &message,
+        )?;
+    }
+    Ok(())
 }
 
 fn send_task_reply_to_db(
@@ -1027,6 +1284,26 @@ fn set_task_state(
     }
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     let note = note.unwrap_or_default();
+    let task_record: Option<(String, String, String, String, String, i64)> = db
+        .query_row(
+            "SELECT repo,title,description,origin,severity,priority FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((repo, title, description, origin, severity, priority)) = task_record else {
+        return Err("課題が見つかりません".to_string());
+    };
     if next_state == "ready" {
         let current_state: String = db
             .query_row(
@@ -1036,10 +1313,45 @@ fn set_task_state(
             )
             .map_err(|e| e.to_string())?;
         if current_state == "needs_user" {
-            return send_task_reply_to_db(&mut db, &task_id, &note, true);
+            send_task_reply_to_db(&mut db, &task_id, &note, true)?;
+            return write_task_to_results(
+                &repo,
+                &title,
+                &description,
+                &origin,
+                &severity,
+                priority,
+                "ready",
+                "",
+                &note,
+            );
         }
     }
-    let changed = db
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let current_state: String = tx
+        .query_row(
+            "SELECT state FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if current_state == "running" {
+        return Err("実行中の課題は状態変更できません".to_string());
+    }
+    write_task_to_results(
+        &repo,
+        &title,
+        &description,
+        &origin,
+        &severity,
+        priority,
+        &next_state,
+        "",
+        &note,
+    )?;
+    let changed = tx
         .execute(
             "UPDATE tasks SET state=?1,user_note=CASE WHEN ?2='' THEN user_note ELSE ?2 END,updated_at=?3
              WHERE id=?4 AND state!='running'",
@@ -1050,7 +1362,7 @@ fn set_task_state(
         return Err("課題が存在しないか、実行中です".to_string());
     }
     if next_state == "needs_user" {
-        db.execute(
+        tx.execute(
             "INSERT INTO notifications(id,task_id,level,message,created_at)
              VALUES(?1,?2,'warning',?3,?4)",
             params![
@@ -1066,7 +1378,7 @@ fn set_task_state(
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1157,6 +1469,22 @@ fn finish_run(
         return Err("実行中の run がありません".to_string());
     };
     let summary = summary.unwrap_or_default();
+    let task_record: (String, String, String, String, String, i64) = tx
+        .query_row(
+            "SELECT repo,title,description,origin,severity,priority FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
     tx.execute(
         "UPDATE runs SET status=?1,finished_at=?2,heartbeat_at=?2,summary=?3 WHERE run_id=?4",
         params![status, finished_at, summary, run_id],
@@ -1185,7 +1513,22 @@ fn finish_run(
         .map_err(|e| e.to_string())?;
     }
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(())
+    let (repo, title, description, origin, severity, priority) = task_record;
+    write_task_to_results(
+        &repo,
+        &title,
+        &description,
+        &origin,
+        &severity,
+        priority,
+        task_state,
+        if task_state == "done" { &summary } else { "" },
+        if task_state == "needs_user" {
+            &summary
+        } else {
+            ""
+        },
+    )
 }
 
 #[tauri::command]
@@ -1536,5 +1879,55 @@ mod tests {
         drop(db);
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_file(md_path);
+    }
+
+    #[test]
+    fn results_is_authoritative_for_state_and_completion_writeback() {
+        let (db_path, mut db) = temp_db();
+        let repo_path = db_path.with_extension("repo");
+        std::fs::create_dir_all(repo_path.join(".devin")).unwrap();
+        let repo = repo_path.to_string_lossy().into_owned();
+        let results = repo_path.join(".devin").join("RESULTS.md");
+        std::fs::write(
+            &results,
+            "# RESULTS\n\n## 未完了の課題\n- [ ] [origin:user] [severity:none] ledger test\n  - 状況: needs_user\n\n## 完了した課題\n",
+        )
+        .unwrap();
+        let tasks = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].state, "needs_user");
+        assert!(tasks[0].has_source_state);
+        import_results_into_db(&mut db, &tasks, &repo).unwrap();
+        let state: String = db
+            .query_row(
+                "SELECT state FROM tasks WHERE id=?1",
+                params![tasks[0].id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "needs_user");
+
+        write_task_to_results(
+            &repo,
+            "ledger test",
+            "",
+            "user",
+            "none",
+            0,
+            "done",
+            "unit tests passed",
+            "",
+        )
+        .unwrap();
+        let updated = fs::read_to_string(&results).unwrap();
+        assert!(!updated.contains("- [ ] [origin:user] [severity:none] ledger test"));
+        assert!(updated.contains("## 完了した課題\n- [x]"));
+        assert!(updated.contains("検証: unit tests passed"));
+        let completed = parse_results_file(results.to_str().unwrap(), &repo).unwrap();
+        assert_eq!(completed[0].state, "done");
+
+        drop(db);
+        let _ = fs::remove_file(db_path);
+        let _ = fs::remove_dir_all(repo_path);
     }
 }

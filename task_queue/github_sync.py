@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import Task
-from .results_io import import_results
+from .results_io import import_results, record_github_report
 from .store import TaskStore
 
 
@@ -83,3 +83,58 @@ def sync_repo(store: TaskStore, *, github_repo: str, local_repo: str) -> list[Ta
         task for task in tasks
         if task.github_repo == github_repo and task.github_number is not None
     ]
+
+
+def report_completed_result(store: TaskStore, task_id: str) -> dict[str, str | bool]:
+    """Post only the local completion summary; never close or relabel the issue."""
+    task = store.get(task_id)
+    if not task:
+        raise KeyError(task_id)
+    if task.state != "done":
+        raise ValueError("RESULTS.md で完了した課題だけを報告できます")
+    if not task.github_repo or task.github_number is None:
+        raise ValueError("課題に GitHub repo/issue の対応情報がありません")
+    if not shutil.which("gh"):
+        raise RuntimeError("gh CLI が見つかりません")
+
+    row = store.conn.execute(
+        """SELECT run_id,summary FROM runs
+           WHERE task_id=? AND status='completed'
+           ORDER BY finished_at DESC LIMIT 1""",
+        (task_id,),
+    ).fetchone()
+    summary = str(row["summary"] if row else "").strip()
+    if not summary:
+        raise ValueError("GitHub へ報告する完了要約がありません")
+    marker = f"<!-- kasugai-devin-result:{row['run_id']} -->"
+    raw = subprocess.check_output(
+        [
+            "gh", "issue", "view", str(task.github_number),
+            "--repo", task.github_repo, "--json", "comments",
+        ],
+        text=True,
+        encoding="utf-8",
+    )
+    comments = json.loads(raw or "{}").get("comments") or []
+    if any(marker in str(comment.get("body", "")) for comment in comments if isinstance(comment, dict)):
+        record_github_report(task, str(row["run_id"]))
+        return {"reported": False, "reason": "already_reported"}
+
+    body = "\n".join(
+        [
+            "## KASUGAI Devin 完了結果",
+            "",
+            summary,
+            "",
+            "ローカルの対象リポジトリ `.devin/RESULTS.md` で完了・検証を記録しました。",
+            marker,
+        ]
+    )
+    subprocess.check_call(
+        [
+            "gh", "issue", "comment", str(task.github_number),
+            "--repo", task.github_repo, "--body", body,
+        ]
+    )
+    record_github_report(task, str(row["run_id"]))
+    return {"reported": True, "issue": f"{task.github_repo}#{task.github_number}"}

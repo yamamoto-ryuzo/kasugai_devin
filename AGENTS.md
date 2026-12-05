@@ -13,6 +13,7 @@
 - needs_user / blocked / deferred / 未完了依存を次候補にしない。
 - claim は SQLite transaction で原子的に行う。タスクは既定で逐次処理。
 - `repositories.enabled=0` の repo は ready 課題を保持したまま Rust/Python 両方の候補から除外する。repo 選択時は `<repo>/.devin/RESULTS.md` を取り込む。
+- 各 repo の `.devin/RESULTS.md` が課題一覧・標準状態・完了記録の正本。EXE は登録 repo の RESULTS を一画面へ集約し、追加/状態変更/完了を該当 RESULTS へ書き戻す。共有 SQLite は優先順位計算・原子的 claim・実行履歴/通知のための scheduler projection/cache であり、独立した課題台帳にしない。
 - GitHub は課題/結果の外部台帳。GitHub Issue は repo の RESULTS に記録してから共通キュー規則で処理し、GitHub へは完了結果だけを報告する。Tauri は Devin Session を直接起動しない。
 - `task_queue/store.py` の schema が Python/Rust 間 SQLite 互換の基準。変更時は両実装を同じ migration に合わせ、相互読み書きテストを追加する。
 - `KASUGAI_DEVIN_STATE_DIR` で両実装共通の state directory を切り替える。

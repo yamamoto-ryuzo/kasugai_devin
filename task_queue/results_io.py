@@ -1,8 +1,6 @@
-"""Import and export the human-readable RESULTS.md compatibility view.
+"""Read and update each repository's authoritative RESULTS.md task ledger.
 
-RESULTS.md remains the handoff ledger used by the existing skills.  The queue
-can import unchecked items and can export a compact mirror.  Machine state is
-still SQLite; this module is an adapter, not the primary database.
+SQLite is only the shared scheduler projection used by the EXE and skills.
 """
 from __future__ import annotations
 
@@ -15,6 +13,7 @@ from .store import TaskStore
 
 TAG_RE = re.compile(r"\[(origin|severity|mode|priority|urgent|github_repo|github_number):([^\]]+)\]")
 NESTED_RE = re.compile(r"^\s+-\s*([^:：]+)[:：]\s*(.*)$")
+RESULTS_STATES = {"inbox", "ready", "running", "needs_user", "blocked", "deferred", "done", "cancelled"}
 
 
 def _clean_title(title: str) -> tuple[str, dict[str, str]]:
@@ -26,8 +25,138 @@ def _clean_title(title: str) -> tuple[str, dict[str, str]]:
     return re.sub(r"\s+", " ", cleaned), meta
 
 
+def _results_path(repo: str) -> Path:
+    return Path(repo) / ".devin" / "RESULTS.md"
+
+
+def _ensure_results(path: Path) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if "## 未完了の課題" not in text:
+        text = text.rstrip() + ("\n\n" if text.strip() else "") + "## 未完了の課題\n"
+    if "## 完了した課題" not in text:
+        text = text.rstrip() + "\n\n## 完了した課題\n"
+    return text
+
+
+def _task_block(lines: list[str], title: str, repo: str) -> tuple[int, int, list[str]] | None:
+    in_section = False
+    start: int | None = None
+    current: list[str] = []
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            if start is not None and parse_results_md_block(current, repo) == title:
+                return start, index, current
+            start = None
+            current = []
+            in_section = line.strip() in {"## 未完了の課題", "## 完了した課題"}
+            continue
+        if not in_section:
+            continue
+        if line.startswith(("- [ ]", "- [x]")):
+            if start is not None:
+                if parse_results_md_block(current, repo) == title:
+                    return start, index, current
+            start = index
+            current = [line]
+        elif start is not None:
+            current.append(line)
+    if start is not None and parse_results_md_block(current, repo) == title:
+        return start, len(lines), current
+    return None
+
+
+def parse_results_md_block(lines: list[str], repo: str) -> str | None:
+    if not lines:
+        return None
+    raw = lines[0][5:].strip()
+    title, _ = _clean_title(raw)
+    return title or None
+
+
+def results_task_id(repo: str, title: str, github_repo: str = "", github_number: int | None = None) -> str:
+    if github_repo and github_number is not None:
+        return f"gh-{github_repo.replace('/', '-')}-{github_number}"
+    digest = hashlib.sha256(f"{repo}\0{title}".encode("utf-8")).hexdigest()[:12]
+    return f"results-{digest}"
+
+
+def append_task_to_results(task: Task, *, state: str | None = None) -> None:
+    """Persist a new task in its repository ledger before queue projection."""
+    path = _results_path(task.repo)
+    text = _ensure_results(path)
+    lines = text.splitlines()
+    if _task_block(lines, task.title, task.repo):
+        return
+    tags = f"[origin:{task.origin}] [severity:{task.severity}] [priority:{task.priority}]"
+    if task.metadata.get("urgent"):
+        tags += " [urgent:true]"
+    if task.github_repo and task.github_number is not None:
+        tags += f" [github_repo:{task.github_repo}] [github_number:{task.github_number}]"
+    entry = [f"- [ ] {tags} {task.title}", f"  - 状況: {state or task.state}"]
+    if task.description.strip():
+        entry.extend(f"  - 詳細: {line}" for line in task.description.splitlines())
+    heading = lines.index("## 完了した課題")
+    lines[heading:heading] = entry + [""]
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def sync_task_to_results(
+    task: Task, *, state: str | None = None, summary: str = "", user_note: str = ""
+) -> None:
+    """Write an authoritative queue state back to the repository's RESULTS ledger."""
+    path = _results_path(task.repo)
+    text = _ensure_results(path)
+    lines = text.splitlines()
+    block = _task_block(lines, task.title, task.repo)
+    if not block:
+        append_task_to_results(task, state=state)
+        text = _ensure_results(path)
+        lines = text.splitlines()
+        block = _task_block(lines, task.title, task.repo)
+    if not block:
+        raise ValueError(f"RESULTS task not found after append: {task.title}")
+    start, end, original = block
+    next_state = state or task.state
+    completed = next_state in {"done", "cancelled"}
+    heading = "## 完了した課題" if completed else "## 未完了の課題"
+    entry = original[:]
+    entry[0] = re.sub(r"^- \[[ xX]\]", "- [x]" if completed else "- [ ]", entry[0])
+    entry = [line for line in entry if not re.match(r"^\s+-\s*(状況|status)[:：]", line)]
+    entry.append(f"  - 状況: {next_state}")
+    if user_note.strip():
+        entry = [line for line in entry if not re.match(r"^\s+-\s*ユーザー確認[:：]", line)]
+        entry.append(f"  - ユーザー確認: {user_note.strip()}")
+    if summary.strip():
+        entry = [line for line in entry if not re.match(r"^\s+-\s*検証[:：]", line)]
+        entry.append(f"  - 検証: {summary.strip()}")
+    lines[start:end] = []
+    heading_index = lines.index(heading) if heading in lines else len(lines)
+    if heading not in lines:
+        lines.extend(["", heading])
+        heading_index = len(lines) - 1
+    lines[heading_index + 1:heading_index + 1] = entry + [""]
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def record_github_report(task: Task, run_id: str) -> None:
+    path = _results_path(task.repo)
+    text = _ensure_results(path)
+    lines = text.splitlines()
+    block = _task_block(lines, task.title, task.repo)
+    if not block:
+        raise ValueError(f"RESULTS task not found for GitHub report: {task.title}")
+    start, end, entry = block
+    marker = f"run `{run_id}`"
+    if any(marker in line and "GitHub報告" in line for line in entry):
+        return
+    entry.append(f"  - GitHub報告: コメント送信済 ({marker})")
+    lines[start:end] = entry
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
 def parse_results_md(path: str | Path, repo: str) -> list[Task]:
-    """Parse unchecked items in the `未完了の課題` section.
+    """Parse open and completed tasks from a repository's RESULTS ledger.
 
     Supported optional tags in a title:
       `[origin:user] [severity:blocker] [mode:attended] [priority:5]`
@@ -37,7 +166,7 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
     if not path.exists():
         return []
     lines = path.read_text(encoding="utf-8").splitlines()
-    in_open = False
+    section = ""
     tasks: list[Task] = []
     current: dict[str, object] | None = None
 
@@ -56,7 +185,11 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
         except ValueError:
             priority = 0
         memo = str(nested.get("メモ", nested.get("memo", "")))
-        status = str(nested.get("状況", nested.get("status", "")))
+        status = str(nested.get("状況", nested.get("status", ""))).strip()
+        checkbox_state = str(current.get("checkbox_state", ""))
+        source_state = status if status in RESULTS_STATES else ("done" if checkbox_state == "done" else "")
+        task_state = source_state or "ready"
+        status_note = status if status not in RESULTS_STATES else ""
         details = str(nested.get("詳細", nested.get("details", "")))
         github_repo = tags.get("github_repo", "")
         try:
@@ -64,47 +197,47 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
         except ValueError:
             github_number = None
         source = f"{path}: {title}"
-        digest = hashlib.sha256(f"{repo}\0{title}".encode("utf-8")).hexdigest()[:12]
-        stable = (
-            f"gh-{github_repo.replace('/', '-')}-{github_number}"
-            if github_repo and github_number is not None else f"results-{digest}"
-        )
+        stable = results_task_id(repo, title, github_repo, github_number)
         tasks.append(Task(
             id=stable or f"results-{abs(hash(title)) & 0xffffffff:x}",
             title=title,
             repo=repo,
             description="\n".join(
                 line for line in (
-                    f"状況: {status}" if status else "",
+                    f"状況: {status_note}" if status_note else "",
                     f"メモ: {memo}" if memo else "",
                     f"詳細: {details}" if details else "",
                 ) if line
             ),
             origin=origin if origin in {"user", "verification", "system"} else "verification",
             severity=severity if severity in {"none", "blocker", "critical", "major", "minor"} else "major",
-            state="ready",
+            state=task_state,
             priority=priority,
             execution_mode=mode if mode in {"attended", "unattended", "cloud", "manual"} else "attended",
             source_ref=source,
             github_repo=github_repo,
             github_number=github_number,
-            metadata={"urgent": tags.get("urgent", "").lower() == "true"},
+            metadata={
+                "urgent": tags.get("urgent", "").lower() == "true",
+                "_results_state": source_state,
+            },
         ))
         current = None
 
     for line in lines:
         if line.startswith("## "):
-            if in_open and current:
+            if section in {"## 未完了の課題", "## 完了した課題"} and current:
                 flush()
-            in_open = line.strip() == "## 未完了の課題"
+            section = line.strip()
             continue
-        if not in_open:
+        if section not in {"## 未完了の課題", "## 完了した課題"}:
             continue
         if line.startswith("- [ ]"):
             flush()
-            current = {"title": line[len("- [ ]"):].strip()}
+            current = {"title": line[len("- [ ]"):].strip(), "checkbox_state": ""}
         elif line.startswith("- [x]"):
             flush()
+            current = {"title": line[len("- [x]"):].strip(), "checkbox_state": "done"}
         elif current is not None:
             m = NESTED_RE.match(line)
             if m:
@@ -119,47 +252,17 @@ def import_results(store: TaskStore, path: str | Path, repo: str) -> list[Task]:
     repo = store.register_repository(repo)
     imported = []
     for task in parse_results_md(path, repo):
+        source_state = str(task.metadata.pop("_results_state", ""))
         existing = store.get(task.id)
-        if existing and existing.state in {"done", "cancelled", "running"}:
+        if existing and existing.state == "running":
             continue
         if existing:
             task.attempts = existing.attempts
             task.created_at = existing.created_at
-            task.state = existing.state
+            task.state = source_state or existing.state
             task.user_note = existing.user_note
             task.last_error = existing.last_error
         store.upsert_task(task)
         imported.append(task)
     store.mark_repository_imported(repo)
     return imported
-
-
-def export_results_md(store: TaskStore, repo: str, path: str | Path) -> None:
-    """Write a compact RESULTS.md mirror for the existing skills/handoff."""
-    open_states = ["inbox", "ready", "running", "needs_user", "blocked", "deferred"]
-    open_tasks = sorted(store.list_tasks(states=open_states, repo=repo), key=lambda t: (t.state, t.created_at))
-    done_tasks = sorted(store.list_tasks(states=["done"], repo=repo), key=lambda t: t.updated_at, reverse=True)[:50]
-    lines = [
-        "# RESULTS — 修正課題の引き継ぎ",
-        "",
-        "このファイルは kasugai_devin の SQLite キューから生成された互換ビューです。",
-        "直接編集せず、通常は `python -m task_queue ...` で更新してください。",
-        "",
-        "## 未完了の課題",
-    ]
-    for t in open_tasks:
-        tags = f"[origin:{t.origin}] [severity:{t.severity}] [mode:{t.execution_mode}]"
-        lines.append(f"- [ ] {tags} {t.title}")
-        lines.append(f"  - 状況: {t.state}")
-        if t.description:
-            lines.append(f"  - メモ: {t.description.replace(chr(10), ' / ')}")
-        if t.user_note:
-            lines.append(f"  - ユーザー確認: {t.user_note}")
-        if t.last_error:
-            lines.append(f"  - 直近エラー: {t.last_error}")
-    lines += ["", "## 完了した課題"]
-    for t in done_tasks:
-        lines.append(f"- [x] {t.title} — 検証: {t.verification or '記録参照'} ({t.updated_at})")
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")

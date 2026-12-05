@@ -8,16 +8,18 @@
 | 検証で派生した不具合 | `verification` | ready。severity で並べる |
 | システム運用・保守 | `system` | user/verification より後 |
 | GitHub Issue | `user` | RESULTS.md に記録後、repo 処理許可と共通キュー規則で判定 |
-| `.devin/RESULTS.md` | `verification` 既定 | import 後に自動候補。`[origin:user]` で上書き可 |
+| `.devin/RESULTS.md` | 行の `[origin:...]` | 各 repo の課題・標準状態・完了の正本。EXE/skill はここへ書き戻す |
 
-GitHub は課題・結果の外部管理台帳です。GitHub Issue を処理する場合も、まず対象リポジトリの `.devin/RESULTS.md` に課題として記録し、そこからローカルキューへ取り込みます。優先順位・人の判断待ち・完了判定はローカルの共通ルールに従い、完了後は結果だけを GitHub Issue へ報告します。GitHub からキューへ直接実行登録する経路は設けません。
+各 repo の `.devin/RESULTS.md` が課題一覧・状態・完了記録の正本です。EXE はそれらを一画面へ集約し、SQLite は全 repo 横断の優先順位付け、排他claim、試行/通知/チャットを扱う同期projectionです。SQLite を独立した課題台帳にせず、GUI/skill の状態変更は対象 RESULTS へ先に反映します。
+
+GitHub は課題・結果の外部管理台帳です。GitHub Issue を処理する場合も、まず対象リポジトリの `.devin/RESULTS.md` に課題として記録し、既存のオーケストレーションskillが通常ルールで処理します。完了を RESULTS に記録した後、結果だけを GitHub Issue へ報告します。GitHub からキューへ直接実行登録する経路は設けません。
 
 ```mermaid
 flowchart TD
     H[人が対象リポジトリを登録・選択] --> I[そのリポジトリの .devin/RESULTS.md を自動取込]
     G[GitHub Issue] -->|課題を取り込む場合| R[対象リポジトリの RESULTS.md に記録]
     R --> I
-    I --> Q[共有 SQLite キュー]
+    I --> Q[共有 SQLite scheduler projection]
     H --> P{リポジトリの処理許可}
     P -->|停止| X[ready 課題は保持し候補から除外]
     P -->|許可| S[優先順位で次候補を選択]
@@ -26,7 +28,8 @@ flowchart TD
     U -->|はい| N[通知・課題チャットで回答待ち]
     N --> Q
     U -->|いいえ| A[メイン AI が既存 skill で1件ずつ処理]
-    A --> V[検証・RESULTS の完了記録]
+    A --> V[既存 skill が検証・RESULTS を更新]
+    V -->|完了状態を同期| Q
     V --> C{GitHub Issue と関連付け済みか}
     C -->|はい| O[結果のみ GitHub Issue へ報告]
     C -->|いいえ| L[ローカル完了]
@@ -66,7 +69,7 @@ inbox -> ready -> running -> done
 - `deferred`: ユーザーが後回しにした課題。期限指定と手動再開をサポート
 - `done` / `cancelled`: 終端状態
 
-repo の「処理許可」を停止すると、その repo の `ready` は保持したまま Python/Rust 両方の候補から除外します。実行中の作業は停止しません。repo 選択時の自動取込は重複排除され、既存の状態・ユーザーメモを保持します。
+repo の「処理許可」を停止すると、その repo の `ready` は保持したまま Python/Rust 両方の候補から除外します。実行中の作業は停止しません。EXE 起動時は登録 repo の RESULTS を集約同期し、個別選択時はその repo を再同期します。`状況` が `inbox/ready/running/needs_user/blocked/deferred/done/cancelled` のいずれか、または完了欄の `[x]` は RESULTS 側の状態として projection に反映します。自由記述の `状況` はメモとして扱います。
 
 ### 人の判断が必要な課題
 
@@ -99,4 +102,4 @@ python -m task_queue ready TASK-ID --note "ユーザー回答: ..."
 python -m task_queue sync-github --repo C:\devin\kasugai_canvas
 ```
 
-完了時はローカルの実行ルールと検証結果を確定した後、結果のみを GitHub Issue へ報告します。Issue の close / label 操作などは repository mapping と利用者の承認が揃うまで自動化しません。トークンや認証情報を config / task / prompt / state MD に書かず、`gh` のログイン状態を利用します。
+完了時はローカルの実行ルールと検証結果を確定した後、対象 repo の `config.repos[local].github` mapping と Issue の repository が一致する場合に限り、`python -m task_queue report-github-result <task_id>` で結果のみを GitHub Issue へコメントします。冪等 marker で同じ完了 run の重複コメントを防ぎます。Issue の close / label 操作は行いません。トークンや認証情報を config / task / prompt / state MD に書かず、`gh` のログイン状態を利用します。

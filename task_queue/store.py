@@ -196,7 +196,9 @@ class TaskStore:
             (timestamp, timestamp, repo),
         )
 
-    def set_state(self, task_id: str, state: str, *, error: str = "", user_note: str = "") -> None:
+    def set_state(
+        self, task_id: str, state: str, *, error: str = "", user_note: str = "", summary: str = ""
+    ) -> None:
         task = self.get(task_id)
         if not task:
             raise KeyError(task_id)
@@ -221,19 +223,26 @@ class TaskStore:
                     "UPDATE notifications SET read_at=? WHERE task_id=? AND read_at=''",
                     (utcnow(), task_id),
                 )
+                from .results_io import sync_task_to_results
+                sync_task_to_results(task, state="ready", user_note=user_note, summary=summary)
                 self.conn.execute("COMMIT")
             except Exception:
-                self.conn.execute("ROLLBACK")
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
             return
         task = self.get(task_id)
         if not task:
             raise KeyError(task_id)
+        if task.state == "running" and self.run_for_task(task_id):
+            raise RuntimeError("cannot change a task while its run is active")
         task.state = state
         if error:
             task.last_error = error
         if user_note:
             task.user_note = user_note
+        from .results_io import sync_task_to_results
+        sync_task_to_results(task, state=state, user_note=user_note, summary=summary)
         self.upsert_task(task)
 
     def dependencies_done(self, task: Task) -> bool:
@@ -266,10 +275,13 @@ class TaskStore:
                 "INSERT INTO runs(run_id,task_id,attempt,status,started_at,heartbeat_at) VALUES(?,?,?,?,?,?)",
                 (run_id, task_id, task.attempts, "running", now, now),
             )
+            from .results_io import sync_task_to_results
+            sync_task_to_results(task, state="running")
             self.conn.execute("COMMIT")
             return run_id
         except Exception:
-            self.conn.execute("ROLLBACK")
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
             raise
 
     def update_run(self, run_id: str, **fields) -> None:

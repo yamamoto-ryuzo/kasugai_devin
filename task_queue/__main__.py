@@ -8,13 +8,13 @@ import sys
 import time
 
 from .config import db_path, handoff_path, load_config, state_dir
-from .github_sync import sync_repo
+from .github_sync import report_completed_result, sync_repo
 from .handoff import write_handoff
-from .results_io import export_results_md, import_results
+from .results_io import append_task_to_results, import_results, results_task_id
 from .runner import QueueLock, run_next_once, write_notifications_file
 from .scheduler import eligible_tasks, next_task, queue_summary
 from .store import TaskStore
-from .models import utcnow
+from .models import Task, utcnow
 
 
 def open_store(cfg):
@@ -41,10 +41,12 @@ def task_json(t):
 def cmd_add(args, cfg):
     store = open_store(cfg)
     try:
+        repo = str(Path(args.repo).resolve())
         metadata = {"urgent": args.urgent}
-        task = store.add_task(
+        task = Task(
+            id=results_task_id(repo, args.title),
             title=args.title,
-            repo=str(Path(args.repo).resolve()),
+            repo=repo,
             description=args.description or "",
             origin=args.origin,
             severity=args.severity,
@@ -53,10 +55,16 @@ def cmd_add(args, cfg):
             execution_mode=args.mode,
             verification=args.verification or "",
             acceptance=args.acceptance or "",
-            source_ref=args.source or "manual-cli",
+            source_ref=args.source or f"{repo}/.devin/RESULTS.md: {args.title}",
             max_attempts=args.max_attempts,
             metadata=metadata,
         )
+        existing = store.get(task.id)
+        if existing:
+            print_json({"existing": task_json(existing)})
+            return
+        append_task_to_results(task)
+        store.upsert_task(task)
         write_handoff(store, handoff_path(cfg), reason="cli-add")
         print_json({"added": task_json(task)})
     finally:
@@ -110,15 +118,6 @@ def cmd_import_results(args, cfg):
         store.close()
 
 
-def cmd_export_results(args, cfg):
-    store = open_store(cfg)
-    try:
-        export_results_md(store, str(Path(args.repo).resolve()), args.path)
-        print_json({"exported": args.path})
-    finally:
-        store.close()
-
-
 def cmd_sync_github(args, cfg):
     store = open_store(cfg)
     try:
@@ -144,6 +143,31 @@ def cmd_sync_github(args, cfg):
             imported.extend(sync_repo(store, github_repo=gh, local_repo=str(Path(local).resolve())))
         write_handoff(store, handoff_path(cfg), reason="sync-github")
         print_json({"imported": [task_json(t) for t in imported], "count": len(imported)})
+    finally:
+        store.close()
+
+
+def cmd_report_github_result(args, cfg):
+    store = open_store(cfg)
+    try:
+        task = store.get(args.task_id)
+        if not task:
+            raise SystemExit(f"task_id が見つかりません: {args.task_id}")
+        repos = cfg.get("repos", {})
+        local = next(
+            (
+                path for path in repos
+                if str(Path(path).resolve()).replace("\\", "/").rstrip("/").lower()
+                == str(Path(task.repo).resolve()).replace("\\", "/").rstrip("/").lower()
+            ),
+            None,
+        )
+        mapped_repo = repos.get(local, {}).get("github", "") if local else ""
+        if not mapped_repo or mapped_repo.casefold() != task.github_repo.casefold():
+            raise SystemExit(
+                "対象 repo の GitHub mapping が config にないか、Issue の repository と一致しません"
+            )
+        print_json(report_completed_result(store, args.task_id))
     finally:
         store.close()
 
@@ -224,7 +248,7 @@ def cmd_finish_run(args, cfg):
         task_id = row["task_id"]
         store.finish_run(args.run_id, args.status, summary=args.summary or "", error=args.error or "")
         if args.status == "completed":
-            store.set_state(task_id, "done")
+            store.set_state(task_id, "done", summary=args.summary or "")
         elif args.status == "needs_user":
             note = args.note or args.summary or "ユーザー判断が必要です"
             store.set_state(task_id, "needs_user", user_note=note)
@@ -418,14 +442,13 @@ def build_parser():
     s.add_argument("--repo", required=True)
     s.set_defaults(func=cmd_import_results)
 
-    s = sub.add_parser("export-results")
-    s.add_argument("path")
-    s.add_argument("--repo", required=True)
-    s.set_defaults(func=cmd_export_results)
-
     s = sub.add_parser("sync-github")
     s.add_argument("--repo", default="")
     s.set_defaults(func=cmd_sync_github)
+
+    s = sub.add_parser("report-github-result", help="完了した課題の結果だけを GitHub Issue へコメント")
+    s.add_argument("task_id")
+    s.set_defaults(func=cmd_report_github_result)
 
     sub.add_parser("prepare-next").set_defaults(func=cmd_prepare_next)
 

@@ -37,8 +37,9 @@ python -m task_queue init-config C:\devin\.devin\kasugai-devin.config.json
 |---|---|
 | `add` | 課題追加 (`--inbox` で整理待ちにできる) |
 | `list` / `status` / `next` | 一覧と優先順位確認 |
-| `import-results` / `export-results` | RESULTS.md とキューを同期 |
+| `import-results` | RESULTS.md を横断scheduler projectionへ同期 |
 | `sync-github` | `devin-ready` Issue を手動取込 |
+| `report-github-result` | RESULTS で完了したIssue課題の結果コメント (Issueは閉じない) |
 | `claim-next` | メイン AI 用に1件を排他的に確保 |
 | `heartbeat` | run 稼働確認と handoff MD 更新 |
 | `finish-run` | success / failed / needs_user を反映 |

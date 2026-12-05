@@ -46,7 +46,7 @@ function toast(message) {
   setTimeout(() => node.classList.remove("show"), 2800);
 }
 
-async function loadRepositories(preferred = selectedRepo, allowAll = false) {
+async function loadRepositories(preferred = selectedRepo, allowAll = true) {
   repositories = await invoke("list_repositories");
   const select = $("repo-select");
   select.replaceChildren(new Option("すべてのリポジトリ", ""));
@@ -66,15 +66,26 @@ async function loadRepositories(preferred = selectedRepo, allowAll = false) {
 }
 
 async function importSelectedRepository() {
-  if (!selectedRepo) return toast("先にリポジトリを選択してください");
-  const repo = selectedRepo;
+  await loadRepositories(selectedRepo, true);
+  const targets = selectedRepo ? [selectedRepo] : repositories.map((item) => item.repo);
+  if (!targets.length) return toast("先にリポジトリを登録してください");
+  let imported = 0;
+  const failures = [];
   try {
-    const count = await invoke("import_repository_results", { repo });
-    await loadRepositories(repo);
-    toast(`RESULTS から ${count}件を同期しました`);
+    for (const repo of targets) {
+      try {
+        imported += await invoke("import_repository_results", { repo });
+      } catch (error) {
+        failures.push(`${repo}: ${error}`);
+      }
+    }
   } finally {
+    await loadRepositories(selectedRepo, true);
     await refresh();
   }
+  toast(failures.length
+    ? `${imported}件を同期。RESULTS未確認: ${failures.length} repo`
+    : `RESULTS から ${imported}件を同期しました`);
 }
 
 function esc(value) {
@@ -198,17 +209,13 @@ async function refresh() {
   if (generation === refreshGeneration) $("db-location").textContent = dbLocation;
 }
 
-$("refresh").addEventListener("click", () => refresh().catch((e) => toast(String(e))));
+$("refresh").addEventListener("click", () => importSelectedRepository().catch((e) => toast(String(e))));
 $("repo-select").addEventListener("change", async (event) => {
   refreshGeneration += 1;
   selectedRepo = event.target.value;
   localStorage.setItem("kasugai-devin.selected-repo", selectedRepo);
   await loadRepositories(selectedRepo, true);
-  if (selectedRepo) {
-    try { await importSelectedRepository(); } catch (error) { toast(String(error)); }
-  } else {
-    await refresh();
-  }
+  try { await importSelectedRepository(); } catch (error) { toast(String(error)); }
 });
 $("repo-enabled").addEventListener("change", async (event) => {
   if (!selectedRepo) return;
@@ -340,9 +347,6 @@ $("notifications").addEventListener("click", async (event) => {
   }
 });
 
-loadRepositories().then(async () => {
-  if (selectedRepo) {
-    try { await invoke("import_repository_results", { repo: selectedRepo }); } catch (error) { toast(String(error)); }
-  }
-  await refresh();
+loadRepositories("", true).then(async () => {
+  await importSelectedRepository();
 }).catch((error) => toast(String(error)));

@@ -17,6 +17,8 @@ triggers:
 4. `python -m task_queue status` と `python -m task_queue next` でキュー状況を確認。
 5. 実行中課題がある場合は二重着手せず、run と worktree 状態を点検する。旧セッションの終了を確認後にだけ stale run を再開する。
 
+各対象 repo の `.devin/RESULTS.md` が課題一覧・完了状態の正本です。共有 SQLite は複数 repo を横断して優先順位付け/逐次claimする scheduler projection と実行履歴であり、別の課題台帳として手編集しません。Tauri は登録済み repo の RESULTS を集約表示し、状態変更を対応する RESULTS へ書き戻します。
+
 ## ユーザーの新規入力
 
 - 新規要求を先にキューへ登録する。出所は `user` とし、検証派生課題より常に先にする。
@@ -30,12 +32,13 @@ triggers:
 2. 課題の repo へ移り、既存の **`run-next-task`** の調査・実装・検証手順を使う。候補を自分で差し替えない。
 3. 重要な作業境界で `python -m task_queue heartbeat --run-id <run_id>` を実行する。長時間の無出力作業では少なくとも設定タイムアウトの半分より短い間隔で heartbeat。
 4. 実装、適切なテスト、リポジトリ規則の検証を行う。危険操作は規則に従ってユーザー確認。
-5. 結果を `.devin/RESULTS.md` に反映し、次の CLI でキュー run を終える:
+5. 先に対象 repo の `.devin/RESULTS.md` を更新して完了/判断待ちを記録し、その後 CLI で scheduler projection/run を同期する:
    - 完了: `finish-run <run_id> --status completed --summary "..."`
    - 再試行可能な失敗: `finish-run <run_id> --status failed --retry --error "..."`
    - ユーザー判断待ち: `finish-run <run_id> --status needs_user --note "..."`
    - 外部ブロッカー: `finish-run <run_id> --status failed --error "..."`
 6. 課題ごとに独立コンテキスト/サブエージェントを使う既存スキルの目的を維持し、長い実装ログを主セッションに抱え込まない。
+7. 完了課題に `github_repo` / `github_number` が付いている場合、config の repo mapping 一致を確認してから `python -m task_queue report-github-result <task_id>` で結果コメントだけを送る。Issue は自動 close / label 変更しない。GitHub 未接続・mapping 不一致時はローカル完了を維持して外部報告待ちとする。
 
 ## 継続・コンテキスト制御
 

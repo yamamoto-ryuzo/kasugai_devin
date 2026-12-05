@@ -20,6 +20,7 @@
   - メモ: `sync-github` は `gh` CLI と `devin-ready` を入口条件にするが、課題はまず対象 repo の `.devin/RESULTS.md` に追記してからローカルキューへ取り込む。GitHub は外部課題/結果台帳で、処理状態を直接制御しない。完了報告は結果のみ。`git remote -v` は空で対象 owner/repo が未指定のため、外部 API 接続と結果送信は保留。
 
 ## 完了した課題
+- [x] 各repoのRESULTS.mdを課題台帳の正本にし、EXEで一元管理しつつ既存スキル実行へ同期する — 検証: Rust 7件、Python/docs 22件、`node --check src/app.js`、Release build、pre-commit security hooks成功。GitHub結果報告はmockで冪等性を確認し、実APIはmapping未確定のため呼び出さず。実行中の既存DEVアプリはユーザー稼働を尊重して停止/再起動せず、WebView2再確認は未実施 (2026-12-05)
 - [x] リポジトリ単位の処理許可/RESULTS自動取込、GitHub IssueのRESULTS経由、Mermaidフロー、全幅一覧を追加 — 検証: Rust 6件、Python 20件、docs 8件、pre-commit成功。WebView2 UIAでrepo selector/自動取込/全幅テーブルを確認。GitHub外部送信はowner/repo未指定のため未実施
 - [x] 概要を通知と分離し、判断待ち数を一覧/ナビ同一スナップショットで表示 — 検証: WebView2 UIAでqueue `0 回答待ち` とナビ `0件` を確認。RESULTS原文メモと現在state、状態変更ボタンをUIで区別し、並行refreshの古い描画を抑止
 - [x] Rust + Tauri v2 + Cargo + WebView2 の Windows アプリ本体を追加 — 検証: `cargo test` 3件成功、`cargo build --release` 成功、実 EXE 起動・WM_CLOSE 正常終了を確認 (2026-12-05)

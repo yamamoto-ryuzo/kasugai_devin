@@ -73,6 +73,23 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL,
   read_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS task_messages (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  speaker TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_messages_task ON task_messages(task_id, created_at);
+CREATE TABLE IF NOT EXISTS repositories (
+  repo TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_import_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO repositories(repo,enabled)
+SELECT DISTINCT repo,1 FROM tasks WHERE repo!='';
 """
 
 COLUMNS = [
@@ -97,6 +114,8 @@ class TaskStore:
 
     def upsert_task(self, task: Task) -> Task:
         task.updated_at = utcnow()
+        if task.repo:
+            task.repo = self.register_repository(task.repo)
         params = task.to_params()
         cols = ",".join(COLUMNS)
         placeholders = ",".join(f":{c}" for c in COLUMNS)
@@ -138,7 +157,75 @@ class TaskStore:
         rows = self.conn.execute(sql, args).fetchall()
         return [Task.from_row(r) for r in rows]
 
+    def register_repository(self, repo: str) -> str:
+        repo = repo.strip().replace("/", "\\").rstrip("\\")
+        if not repo:
+            raise ValueError("repository path must not be empty")
+        timestamp = utcnow()
+        self.conn.execute(
+            """INSERT OR IGNORE INTO repositories(repo,enabled,created_at,updated_at)
+               VALUES(?,1,?,?)""",
+            (repo, timestamp, timestamp),
+        )
+        return repo
+
+    def list_repositories(self) -> list[dict[str, object]]:
+        rows = self.conn.execute(
+            "SELECT repo,enabled,last_import_at FROM repositories ORDER BY repo"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def repository_enabled(self, repo: str) -> bool:
+        row = self.conn.execute(
+            "SELECT enabled FROM repositories WHERE repo=?", (repo,)
+        ).fetchone()
+        return bool(row["enabled"]) if row else True
+
+    def set_repository_enabled(self, repo: str, enabled: bool) -> None:
+        repo = self.register_repository(repo)
+        self.conn.execute(
+            "UPDATE repositories SET enabled=?,updated_at=? WHERE repo=?",
+            (int(enabled), utcnow(), repo),
+        )
+
+    def mark_repository_imported(self, repo: str) -> None:
+        repo = self.register_repository(repo)
+        timestamp = utcnow()
+        self.conn.execute(
+            "UPDATE repositories SET last_import_at=?,updated_at=? WHERE repo=?",
+            (timestamp, timestamp, repo),
+        )
+
     def set_state(self, task_id: str, state: str, *, error: str = "", user_note: str = "") -> None:
+        task = self.get(task_id)
+        if not task:
+            raise KeyError(task_id)
+        if state == "ready" and task.state == "needs_user":
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                task = self.get(task_id)
+                if not task or task.state != "needs_user":
+                    raise RuntimeError("task is no longer waiting for a user")
+                if user_note.strip():
+                    self.add_task_message(task_id, user_note)
+                else:
+                    has_reply = self.conn.execute(
+                        "SELECT 1 FROM task_messages WHERE task_id=? AND speaker='user' LIMIT 1",
+                        (task_id,),
+                    ).fetchone()
+                    if not has_reply:
+                        raise ValueError("a user reply is required before resuming")
+                task.state = "ready"
+                self.upsert_task(task)
+                self.conn.execute(
+                    "UPDATE notifications SET read_at=? WHERE task_id=? AND read_at=''",
+                    (utcnow(), task_id),
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+            return
         task = self.get(task_id)
         if not task:
             raise KeyError(task_id)
@@ -157,19 +244,33 @@ class TaskStore:
         return True
 
     def start_run(self, task_id: str) -> str:
-        task = self.get(task_id)
-        if not task:
-            raise KeyError(task_id)
-        task.attempts += 1
-        task.state = "running"
-        self.upsert_task(task)
-        run_id = f"R-{uuid.uuid4().hex[:12]}"
-        now = utcnow()
-        self.conn.execute(
-            "INSERT INTO runs(run_id,task_id,attempt,status,started_at,heartbeat_at) VALUES(?,?,?,?,?,?)",
-            (run_id, task_id, task.attempts, "running", now, now),
-        )
-        return run_id
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            active = self.conn.execute(
+                """SELECT 1 FROM tasks WHERE state='running'
+                   UNION ALL SELECT 1 FROM runs WHERE status='running' LIMIT 1"""
+            ).fetchone()
+            if active:
+                raise RuntimeError("another queue run is already active")
+            task = self.get(task_id)
+            if not task:
+                raise KeyError(task_id)
+            if task.state != "ready":
+                raise RuntimeError(f"task is not ready: {task.state}")
+            task.attempts += 1
+            task.state = "running"
+            self.upsert_task(task)
+            run_id = f"R-{uuid.uuid4().hex[:12]}"
+            now = utcnow()
+            self.conn.execute(
+                "INSERT INTO runs(run_id,task_id,attempt,status,started_at,heartbeat_at) VALUES(?,?,?,?,?,?)",
+                (run_id, task_id, task.attempts, "running", now, now),
+            )
+            self.conn.execute("COMMIT")
+            return run_id
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
 
     def update_run(self, run_id: str, **fields) -> None:
         if not fields:
@@ -213,3 +314,32 @@ class TaskStore:
 
     def mark_notification_read(self, notification_id: str) -> None:
         self.conn.execute("UPDATE notifications SET read_at=? WHERE id=?", (utcnow(), notification_id))
+
+    def add_task_message(self, task_id: str, body: str, *, speaker: str = "user") -> str:
+        if not self.get(task_id):
+            raise KeyError(task_id)
+        body = body.strip()
+        if not body:
+            raise ValueError("message body must not be empty")
+        if len(body) > 8000:
+            raise ValueError("message body is too long")
+        if speaker not in {"user", "assistant", "system"}:
+            raise ValueError(f"unsupported message speaker: {speaker}")
+        message_id = f"M-{uuid.uuid4().hex[:12]}"
+        self.conn.execute(
+            "INSERT INTO task_messages(id,task_id,speaker,body,created_at) VALUES(?,?,?,?,?)",
+            (message_id, task_id, speaker, body, utcnow()),
+        )
+        return message_id
+
+    def task_conversation(self, task_id: str) -> list[dict[str, str]]:
+        rows = self.conn.execute(
+            """SELECT id,'system' AS speaker,message AS body,created_at,'notification' AS kind
+                 FROM notifications WHERE task_id=?
+               UNION ALL
+               SELECT id,speaker,body,created_at,'message' AS kind
+                 FROM task_messages WHERE task_id=?
+               ORDER BY created_at,id""",
+            (task_id, task_id),
+        ).fetchall()
+        return [dict(row) for row in rows]

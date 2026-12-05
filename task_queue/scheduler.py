@@ -23,7 +23,10 @@ def is_due(task: Task, now: datetime | None = None) -> bool:
 
 
 def eligible_tasks(store: TaskStore) -> list[Task]:
-    tasks = [t for t in store.list_tasks(states=["ready"]) if is_due(t) and store.dependencies_done(t)]
+    tasks = [
+        t for t in store.list_tasks(states=["ready"])
+        if store.repository_enabled(t.repo) and is_due(t) and store.dependencies_done(t)
+    ]
     return sorted(tasks, key=sort_key)
 
 

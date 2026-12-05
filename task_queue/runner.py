@@ -112,9 +112,14 @@ def permission_handler_factory(cfg: dict[str, Any], task_repo: str, on_needs_use
     return handler
 
 
-def build_worker_prompt(task, run_dir: Path, handoff: Path) -> str:
+def build_worker_prompt(task, run_dir: Path, handoff: Path, conversation=None) -> str:
     result_json = run_dir / "result.json"
     result_md = run_dir / "result.md"
+    conversation_lines = [
+        f"- [{entry['created_at']}] {entry['speaker']} ({entry['kind']}): {entry['body']}"
+        for entry in (conversation or [])
+    ]
+    conversation_text = "\n".join(conversation_lines) or "(保存済みの通知/返信はありません)"
     return f"""# KASUGAI Devin 課題実行依頼
 
 あなたはメイン AI の1課題専任ワーカーです。会話全体ではなく、この課題だけを処理してください。
@@ -129,6 +134,12 @@ def build_worker_prompt(task, run_dir: Path, handoff: Path) -> str:
 
 ## 詳細
 {task.description or '(詳細なし)'}
+
+## 確認待ちメモ
+{task.user_note or '(なし)'}
+
+## 確認チャット/通知の経緯
+{conversation_text}
 
 ## 受け入れ条件/検証
 {task.acceptance or '(未指定)'}
@@ -150,12 +161,15 @@ def build_worker_prompt(task, run_dir: Path, handoff: Path) -> str:
 """
 
 
-def prepare_prompt(task, cfg: dict[str, Any]) -> tuple[Path, Path, Path]:
+def prepare_prompt(task, cfg: dict[str, Any], conversation=None) -> tuple[Path, Path, Path]:
     run_dir = state_dir(cfg) / "runs" / f"{task.id}-{int(time.time())}"
     run_dir.mkdir(parents=True, exist_ok=True)
     handoff = handoff_path(cfg)
     prompt = run_dir / "prompt.md"
-    prompt.write_text(build_worker_prompt(task, run_dir, handoff), encoding="utf-8")
+    prompt.write_text(
+        build_worker_prompt(task, run_dir, handoff, conversation=conversation),
+        encoding="utf-8",
+    )
     return run_dir, prompt, handoff
 
 
@@ -191,6 +205,8 @@ def run_next_once(store: TaskStore, cfg: dict[str, Any], *, execute: bool = Fals
     In the normal deployment, `execute=False` is used by a human/main-AI driven
     workflow.  `execute=True` is the experimental EXE→ACP direct execution path.
     """
+    if execute and (store.active_runs() or store.list_tasks(states=["running"])):
+        return {"status": "busy", "message": "別の課題を実行中です"}
     task = next_task(store)
     if not task:
         return {"status": "empty", "message": "実行可能な課題はありません"}
@@ -207,11 +223,16 @@ def run_next_once(store: TaskStore, cfg: dict[str, Any], *, execute: bool = Fals
         write_notifications_file(store, cfg)
         return {"status": "blocked", "task": task, "reason": "dirty-worktree"}
     write_handoff(store, handoff_path(cfg), reason="before-run")
-    run_dir, prompt, handoff = prepare_prompt(task, cfg)
+    run_dir, prompt, handoff = prepare_prompt(
+        task, cfg, conversation=store.task_conversation(task.id)
+    )
     if not execute:
         return {"status": "prepared", "task": task, "prompt": prompt, "handoff": handoff, "dirty": dirty}
 
-    run_id = store.start_run(task.id)
+    try:
+        run_id = store.start_run(task.id)
+    except RuntimeError as exc:
+        return {"status": "busy", "task": task, "message": str(exc)}
     log_path = run_dir / "acp-events.jsonl"
     store.update_run(run_id, prompt_path=str(prompt), handoff_path=str(handoff), log_path=str(log_path))
 

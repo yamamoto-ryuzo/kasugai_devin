@@ -12,6 +12,8 @@
 - ユーザー課題は verification 課題より先。verification 課題は blocker > critical > major > minor。
 - needs_user / blocked / deferred / 未完了依存を次候補にしない。
 - claim は SQLite transaction で原子的に行う。タスクは既定で逐次処理。
+- `repositories.enabled=0` の repo は ready 課題を保持したまま Rust/Python 両方の候補から除外する。repo 選択時は `<repo>/.devin/RESULTS.md` を取り込む。
+- GitHub は課題/結果の外部台帳。GitHub Issue は repo の RESULTS に記録してから共通キュー規則で処理し、GitHub へは完了結果だけを報告する。Tauri は Devin Session を直接起動しない。
 - `task_queue/store.py` の schema が Python/Rust 間 SQLite 互換の基準。変更時は両実装を同じ migration に合わせ、相互読み書きテストを追加する。
 - `KASUGAI_DEVIN_STATE_DIR` で両実装共通の state directory を切り替える。
 

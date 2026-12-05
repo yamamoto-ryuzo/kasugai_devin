@@ -17,8 +17,29 @@ system</pre>
     <p>帯域内ソートは数値 priority 昇順、created_at 昇順、ID 昇順です。実装は `task_queue/models.py:priority_rank/sort_key` が正本。</p>
     <h2>状態遷移と依存</h2>
     <p>自動候補は `state=ready` かつ defer_until が期限内で、依存 task がすべて done の項目です。needs_user、blocked、deferred は別の ready 課題を妨げません。</p>
+    <h2>判断待ちの会話履歴</h2>
+    <p>`task_messages` はユーザー返信を追記保存し、`notifications` と合わせて課題ごとの経緯として表示します。Tauri の返信は SQLite transaction 内で保存し、再開時は `state=ready` へ遷移します。Python runner は保存済み通知・返信と `user_note` をワーカー prompt に含めます。旧データに存在しない外部チャット全文は復元しません。</p>
+    <h2>リポジトリ単位の制御フロー</h2>
+    <p>リポジトリを選択すると、そのリポジトリの `.devin/RESULTS.md` を取り込みます。処理許可が無効なリポジトリの `ready` 課題は候補から外します。GitHub は課題・結果の別管理台帳であり、GitHub Issue も先に対象 repo の RESULTS に記載してから通常のキュー規則で処理します。</p>
+    <pre class="mermaid">flowchart TD
+      G[GitHub Issue] -- 課題を記録 --> R[対象 repo の RESULTS.md]
+      H[人が repo を登録・選択] --> I[RESULTS を自動取込]
+      R --> I --> Q[共有 SQLite キュー]
+      H --> P{repo の処理許可}
+      P -- 停止 --> X[ready を保持し候補外]
+      P -- 許可 --> S[優先順位で1件選択]
+      Q --> S --> U{人の判断が必要か}
+      U -- はい --> N[通知・チャットで回答待ち]
+      N --> Q
+      U -- いいえ --> A[メイン AI が既存 skill で処理]
+      A --> V[検証・RESULTS 完了記録]
+      V --> C{GitHub と関連付け済みか}
+      C -- はい --> O[結果だけ GitHub へ報告]
+      C -- いいえ --> L[ローカル完了]
+      A -. Tauri は Devin Session を直接操作しない .-> D[ACP は別途承認]
+    </pre>
     <h2>インポート契約</h2>
-    <ul><li>RESULTS.md の未完了 `- [ ]` を取り込む。タグ無しは verification/major 扱い。</li><li>タグ `[origin:user]`、`[severity:blocker]`、`[mode:attended]` などで分類を指定。</li><li>GitHub Issue は `devin-ready` が必須。`devin-skip` が優先して除外。</li><li>Issue unique key は `github_repo + issue number`。</li></ul>
+    <ul><li>選択 repo の RESULTS.md にある未完了 `- [ ]` を自動取込。タグ無しは verification/major 扱い。</li><li>タグ `[origin:user]`、`[severity:blocker]`、`[mode:attended]` などで分類を指定。</li><li>repo の処理許可は実行候補だけを制御し、課題データは保持。</li><li>GitHub Issue は対象 repo の RESULTS を経由して取り込み、完了結果だけを GitHub に報告する。</li></ul>
     <p>完全な規約: <a href="../queue-policy.md">queue-policy.md</a></p>
   </article>
-</main></div></body></html>
+</main></div><script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"strict"});</script></body></html>

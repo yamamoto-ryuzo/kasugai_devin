@@ -8,19 +8,24 @@
     <pre>cd C:\devin\kasugai_devin\src-tauri
 cargo run</pre>
     <p>開発モードではタイトル横に赤い <strong>DEV</strong> badge が表示されます。DEV は debug build または <code>KASUGAI_DEVIN_MODE=dev</code> / <code>--dev</code> で判定します。通常版が起動中に DEV を起動すると通常版を正常終了して DEV が引き継ぎます。DEV 起動中に通常版を重ねて起動した場合は、新しい通常版だけが終了します。</p>
-    <p>一覧、課題追加、次候補の原子的 claim、判断待ち整理、未完了項目の RESULTS.md 取込、通知の表示/既読化ができます。Tauri は Python CLI と同じ SQLite ファイルを使います。GitHub Issue 同期は認証を伴うため、現時点では Python CLI の明示コマンドで実行します。</p>
+    <p>リポジトリを登録・選択すると、その repo の `.devin/RESULTS.md` を自動取込します。処理許可は repo ごとに切り替えられ、停止中も課題データは保持されます。Tauri は Python CLI と同じ SQLite ファイルを使います。</p>
     <h2>メイン画面のタブ</h2>
     <p>タイトル・DEV badge・更新ボタンを左サイドバーにまとめ、その下の薄いグレーのナビゲーションから「概要」「課題一覧」を選びます。「確認待ち」はグループ見出しで、その下の「通知」と「判断待ちの課題」を別々に表示します。選択中の項目は薄い青で示されます。</p>
-    <ul><li><strong>概要:</strong> 次の実行候補と、実行候補・実行中・確認待ちの件数。</li><li><strong>課題一覧:</strong> キュー全体、状態別件数、課題追加、RESULTS 取込、状態変更。</li><li><strong>確認待ち:</strong> 未読通知と needs_user 課題。ユーザー回答後に「回答後に再開」を選び、理由を記録して再開します。通知は「確認済み」で既読にします。</li></ul>
+    <p>「ヘルプ」では基本操作と状態の見方をアプリ内で確認できます。GitHub Docs は接続先リポジトリが設定されるとリンクを表示します。現在はこの作業ツリーに Git remote がなく、GitHub 側にも対象 repository がないため、接続先の指定待ちです。</p>
+    <p>この EXE は共有キューの整理・状態表示を担当し、Devin の Sessions 一覧や既存チャットを直接操作しません。メイン AI がオーケストレーション skill で `ready` 課題を取得します。EXE から ACP 経由で Devin を直接実行する連携は、認証・承認を含む実セッション検証が未完了のため無効です。</p>
+    <p>「概要」は選択 repo の次候補とキュー状態を示し、「通知」は未読の連絡事項です。通知数と判断待ち課題数は別情報です。Tauri の「キュー上実行中」は SQLite の記録であり、Devin Session が動作中であることを保証しません。</p>
+    <p>課題一覧の「判断待ち」件数と左ナビの「判断待ちの課題」件数は、同じ選択 repo と SQLite の `state=needs_user` を数えるため一致します。行内の「判断待ちにする」は状態変更ボタン、「RESULTS記載」は原文の状況メモで、キューの現在状態とは別です。</p>
+    <ul><li><strong>概要:</strong> 選択 repo の実行候補・キュー上実行中・確認待ち・ブロック/保留。</li><li><strong>課題一覧:</strong> 選択 repo の状態別一覧と追加。RESULTS は repo を選ぶと自動取込されます。</li><li><strong>確認待ち:</strong> 未読通知と needs_user 課題。ユーザー回答を同じチャットに保存して再開します。</li></ul>
+    <p>GitHub は課題と結果の別管理です。GitHub Issue を開始する場合も、先に対象 repo の RESULTS に記載し、ローカルの優先順位・判断待ち・検証ルールを適用します。完了後は結果だけを GitHub に報告します。</p>
     <p>キーボードではナビ項目にフォーカスして上下矢印で移動、Home / End で先頭・末尾へ移動できます。狭い画面では左ナビゲーションが上部の折返しナビに変わります。</p>
     <h2>RESULTS 取込と通知</h2>
-    <ol><li>「RESULTS 取込」を選択。</li><li>`RESULTS.md` と対象リポジトリの絶対パスを入力して取込。</li><li>未完了チェックボックスだけが取り込まれ、再取込でも needs_user / deferred 状態は維持されます。</li><li>「確認待ち」のメッセージを読み、確認後に「確認済み」を押します。</li></ol>
+    <ol><li>左の「リポジトリ追加」でローカル repo を登録します。</li><li>repo 選択時とアプリ起動時に `.devin/RESULTS.md` を自動取込します。「RESULTSを再取込」で手動同期もできます。</li><li>「処理許可」を切ると、その repo の ready 課題を保持したまま実行候補から除外します。実行中の処理は停止しません。</li><li>再取込では既存 task 状態・ユーザーメモを保持します。</li></ol>
     <h2>Windows EXE をビルド</h2>
     <p>Rust stable、Cargo、WebView2 Runtime が必要です。Windows 向け EXE は Cargo で生成します。</p>
     <pre>cargo build --release</pre>
     <p>生成先は <code>src-tauri\target\release\kasugai-devin.exe</code>。NSIS インストーラーと自動更新バンドルはまだ検証していません。</p>
     <h2>ACP を使う場合</h2>
-    <p>ACP は Devin を常時起動する仕組みではありません。現時点では Python CLI から明示的に <code>python -m task_queue run-one --execute</code> を指定する開発経路です。Tauri UI から ACP を起動する操作はまだありません。</p>
+    <p>ACP は Devin を常時起動する仕組みではありません。現時点では Python CLI から明示的に <code>python -m task_queue run-one --execute</code> を指定する開発経路です。Tauri は Devin Sessions を直接制御しません。</p>
     <div class="callout"><strong>単一起動とポート:</strong> DEV / 通常版は同じ Windows named mutex と共有 SQLite を使い、同時起動しません。Tauri UI は HTTP サーバーを持たず、localhost の TCP 待受ポートを開きません。WebView2 は Tauri IPC を使います。終了時に EXE が起動した管理対象 process があれば停止しますが、ポート番号だけを頼りに他アプリを kill しません。</div>
   </article>
 </main></div></body></html>

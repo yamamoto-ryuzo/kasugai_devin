@@ -14,12 +14,22 @@
         <div class="sidebar-brand-row"><span class="mark">KD</span><div class="brand-copy"><div class="brand-title"><strong>KASUGAI Devin</strong><span id="dev-badge" class="dev-badge" hidden>DEV</span></div><small>LOCAL TASK ORCHESTRATOR</small></div></div>
         <button id="refresh">更新</button>
       </header>
+      <section class="repo-controls" aria-label="リポジトリ制御">
+        <label for="repo-select">処理対象リポジトリ</label>
+        <select id="repo-select"><option value="">すべて</option></select>
+        <div class="repo-control-row">
+          <button id="repo-register">リポジトリ追加</button>
+          <label class="repo-enable"><input id="repo-enabled" type="checkbox">処理許可</label>
+        </div>
+        <p id="repo-control-note">選択時に RESULTS を自動取込</p>
+      </section>
       <nav id="main-tabs" class="side-tabs" role="tablist" aria-label="メイン画面" aria-orientation="vertical">
         <button id="tab-overview" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0"><span>概要</span></button>
         <button id="tab-queue" role="tab" aria-selected="false" aria-controls="panel-queue" tabindex="-1"><span>課題一覧</span><span id="tab-queue-count" class="tab-count">0</span></button>
         <div class="nav-group-label" role="presentation">確認待ち</div>
         <button id="tab-notifications" role="tab" aria-selected="false" aria-controls="panel-notifications" tabindex="-1"><span>通知</span><span id="tab-notification-count" class="tab-count">0</span></button>
         <button id="tab-needs-user" role="tab" aria-selected="false" aria-controls="panel-needs-user" tabindex="-1"><span>判断待ちの課題</span><span id="tab-waiting-count" class="tab-count">0</span></button>
+        <button id="tab-help" role="tab" aria-selected="false" aria-controls="panel-help" tabindex="-1"><span>ヘルプ</span></button>
       </nav>
     </aside>
     <div class="panel-content">
@@ -29,19 +39,26 @@
           <h1>課題を整え、<em>一つずつ。</em></h1>
           <p>実装と検証はメイン AI。キューは順番・状態・引き継ぎを管理します。</p>
           <div class="next">
-            <div><small>NEXT PRIORITY</small><b id="next-title">読み込み中…</b><span id="next-meta"></span></div>
-            <button id="claim">次の課題を確保</button>
+            <div><small>NEXT CANDIDATE</small><b id="next-title">読み込み中…</b><span id="next-meta"></span></div>
+            <button id="overview-open-queue">課題一覧を見る</button>
           </div>
         </section>
         <div class="summary-grid" aria-label="課題の概要">
           <article class="summary-card"><span>実行候補</span><strong id="overview-ready">0</strong></article>
-          <article class="summary-card"><span>実行中</span><strong id="overview-running">0</strong></article>
-          <article class="summary-card"><span>確認待ち</span><strong id="overview-needs-user">0</strong></article>
+          <article class="summary-card"><span>キュー上実行中</span><strong id="overview-running">0</strong></article>
+          <article class="summary-card"><span>判断待ち課題</span><strong id="overview-needs-user">0</strong></article>
+          <article class="summary-card"><span>ブロック / 保留</span><strong id="overview-blocked">0</strong></article>
         </div>
+        <section class="overview-status" aria-label="キューの稼働状況">
+          <div><p class="eyebrow">QUEUE HEALTH</p><strong id="overview-state-title">状態を読み込み中</strong><p id="overview-state-description"></p></div>
+          <button id="overview-open-waiting" hidden>判断待ち課題を見る</button>
+        </section>
+        <p class="overview-note">概要は課題キューの処理状態です。「通知」の件数は未読メッセージ数で、判断待ち課題数とは別の情報です。数が一致しても重複登録ではありません。</p>
       </section>
       <section id="panel-queue" class="tab-panel" role="tabpanel" aria-labelledby="tab-queue" tabindex="0" hidden>
         <section class="workspace">
-          <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><div class="head-actions"><button id="import-results">RESULTS 取込</button><button class="primary" id="add">＋ 課題を追加</button></div></div>
+          <div class="section-head"><div><p class="eyebrow">WORK QUEUE</p><h2>課題一覧</h2></div><div class="head-actions"><button id="import-results">RESULTSを再取込</button><button class="primary" id="add">＋ 課題を追加</button></div></div>
+          <p id="queue-state-explainer" class="queue-legend">状態欄と件数はキューの現在状態です。「RESULTS記載」は原文メモ、「判断待ちにする」は状態変更の操作です。</p>
           <div class="filters" id="counts"></div>
           <div class="table-wrap"><table><thead><tr><th>状態</th><th>出所</th><th>重大度</th><th>対象</th><th>課題</th><th>操作</th></tr></thead><tbody id="tasks"></tbody></table></div>
           <p id="empty" class="empty" hidden>課題キューは空です。新しい依頼を登録してください。</p>
@@ -61,6 +78,23 @@
           <ul id="waiting-tasks"></ul>
         </section>
       </section>
+      <section id="panel-help" class="tab-panel" role="tabpanel" aria-labelledby="tab-help" tabindex="0" hidden>
+        <section class="help-page">
+          <div class="section-head"><div><p class="eyebrow">HELP / DOCUMENTATION</p><h2>ヘルプ</h2></div></div>
+          <p class="help-intro">リポジトリごとの RESULTS 取込と処理許可を管理します。GitHub は課題・結果の別台帳で、課題は各 repo の RESULTS を経由し、完了結果だけを報告します。この EXE は Devin Sessions を直接操作せず、メイン AI がオーケストレーション skill で課題を処理します。</p>
+          <div class="help-grid">
+            <article class="help-card"><span>01 / INTAKE</span><h3>課題を登録する</h3><p>左欄で repo を登録・選択すると RESULTS を自動取込します。repo ごとに処理許可を切り替えられます。</p></article>
+            <article class="help-card"><span>02 / ORDER</span><h3>次の課題を進める</h3><p>「概要」で選択リポジトリの次候補を確認します。実際の取得と実装はメイン AI のオーケストレーション skill が行い、課題は既定で1件ずつ進みます。</p></article>
+            <article class="help-card"><span>03 / NEEDS USER</span><h3>確認待ちに対応する</h3><p>「確認待ち」の下にある「通知」と「判断待ちの課題」を確認します。課題を展開して同じチャットに返信し、「回答して課題を再開」で次のメイン AI 処理へ戻します。</p></article>
+            <article class="help-card"><span>04 / RECOVERY</span><h3>止まった作業を引き継ぐ</h3><p>状態は SQLite と `ORCHESTRATION_STATE.md` に保存されます。新しいセッションは `.devin/RESULTS.md` と handoff から再開できます。</p></article>
+          </div>
+          <section class="github-docs-card" aria-labelledby="github-docs-heading">
+            <p class="eyebrow">GITHUB DOCS</p><h3 id="github-docs-heading">GitHub ドキュメント接続</h3>
+            <p id="github-docs-status">未接続: この作業ツリーに Git remote がなく、接続先の GitHub owner/repo を特定できません。接続先が決まると、ここから最新の DOCS を開けるようにします。</p>
+          </section>
+          <p class="help-footer">詳しい操作手順はこのリポジトリの `docs/use/`、内部仕様は `docs/tech/` にあります。</p>
+        </section>
+      </section>
       <footer><span id="db-location"></span><span>終了時に管理対象プロセスを停止 / ローカル待受ポートなし</span></footer>
     </div>
   </main>
@@ -75,13 +109,12 @@
       <div class="dialog-actions"><button id="add-cancel" value="cancel">キャンセル</button><button id="save-task" class="primary" value="default">登録</button></div>
     </form>
   </dialog>
-  <dialog id="import-dialog">
-    <form method="dialog" id="import-form">
-      <div class="dialog-head"><p class="eyebrow">IMPORT TASKS</p><h2>RESULTS.md を取り込む</h2></div>
-      <label for="import-path">RESULTS.md の絶対パス<input id="import-path" name="path" required placeholder="C:\devin\repo\.devin\RESULTS.md"></label>
-      <label for="import-repo">対象リポジトリの絶対パス<input id="import-repo" name="repo" required placeholder="C:\devin\repo"></label>
-      <p class="form-note">未完了課題のみ取り込みます。既存 task の needs_user / deferred は保持されます。</p>
-      <div class="dialog-actions"><button id="import-cancel" value="cancel">キャンセル</button><button id="import-submit" class="primary" value="default">取り込む</button></div>
+  <dialog id="repo-dialog">
+    <form method="dialog" id="repo-form">
+      <div class="dialog-head"><p class="eyebrow">REPOSITORY</p><h2>リポジトリを登録</h2></div>
+      <label for="repo-path">ローカルのリポジトリパス<input id="repo-path" name="repo" required placeholder="C:\devin\repo"></label>
+      <p class="form-note">登録後、このリポジトリの `.devin/RESULTS.md` を自動で取り込みます。</p>
+      <div class="dialog-actions"><button id="repo-cancel" value="cancel">キャンセル</button><button id="repo-submit" class="primary" value="default">登録して取込</button></div>
     </form>
   </dialog>
   <dialog id="action-dialog">

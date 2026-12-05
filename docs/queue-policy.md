@@ -7,10 +7,33 @@
 | ユーザーが新規に入力 | `user` | ready として候補。明示的に inbox 登録も可 |
 | 検証で派生した不具合 | `verification` | ready。severity で並べる |
 | システム運用・保守 | `system` | user/verification より後 |
-| GitHub Issue | `user` | `devin-ready` label が付いている場合のみ |
+| GitHub Issue | `user` | RESULTS.md に記録後、repo 処理許可と共通キュー規則で判定 |
 | `.devin/RESULTS.md` | `verification` 既定 | import 後に自動候補。`[origin:user]` で上書き可 |
 
-GitHub は Issue を作っただけでは実行されません。人が `devin-ready` を付けることで自動キューに載ります。
+GitHub は課題・結果の外部管理台帳です。GitHub Issue を処理する場合も、まず対象リポジトリの `.devin/RESULTS.md` に課題として記録し、そこからローカルキューへ取り込みます。優先順位・人の判断待ち・完了判定はローカルの共通ルールに従い、完了後は結果だけを GitHub Issue へ報告します。GitHub からキューへ直接実行登録する経路は設けません。
+
+```mermaid
+flowchart TD
+    H[人が対象リポジトリを登録・選択] --> I[そのリポジトリの .devin/RESULTS.md を自動取込]
+    G[GitHub Issue] -->|課題を取り込む場合| R[対象リポジトリの RESULTS.md に記録]
+    R --> I
+    I --> Q[共有 SQLite キュー]
+    H --> P{リポジトリの処理許可}
+    P -->|停止| X[ready 課題は保持し候補から除外]
+    P -->|許可| S[優先順位で次候補を選択]
+    Q --> S
+    S --> U{人の判断が必要か}
+    U -->|はい| N[通知・課題チャットで回答待ち]
+    N --> Q
+    U -->|いいえ| A[メイン AI が既存 skill で1件ずつ処理]
+    A --> V[検証・RESULTS の完了記録]
+    V --> C{GitHub Issue と関連付け済みか}
+    C -->|はい| O[結果のみ GitHub Issue へ報告]
+    C -->|いいえ| L[ローカル完了]
+    A -. Tauri は Devin Session を直接起動・同期しない .-> D[ACP 直接制御は別途承認]
+```
+
+GitHub は Issue を作っただけでは処理されません。Issue をローカル `RESULTS.md` に記録して対象リポジトリへ紐付け、人がそのリポジトリの処理許可を有効にした後、キューの優先順位に従ってメイン AI が処理します。
 
 ## ソート規則 (高優先から)
 
@@ -36,12 +59,14 @@ inbox -> ready -> running -> done
 ```
 
 - `inbox`: 内容や対象リポジトリを整理するまで選択しない
-- `ready`: スケジューラが選択可能
-- `running`: 1件だけ作業中。run ID と heartbeat が付く
+- `ready`: repo 処理許可が有効で、依存/期限条件を満たせばスケジューラが選択可能
+- `running`: SQLite 上の run 記録。通常1件だけ。Devin Session の存在を意味しない
 - `needs_user`: 選択肢や許可が必要。通知して自動候補から外す
 - `blocked`: コード/環境/依存等のブロッカー。自動リトライ対象ではない
 - `deferred`: ユーザーが後回しにした課題。期限指定と手動再開をサポート
 - `done` / `cancelled`: 終端状態
+
+repo の「処理許可」を停止すると、その repo の `ready` は保持したまま Python/Rust 両方の候補から除外します。実行中の作業は停止しません。repo 選択時の自動取込は重複排除され、既存の状態・ユーザーメモを保持します。
 
 ### 人の判断が必要な課題
 
@@ -61,17 +86,17 @@ python -m task_queue ready TASK-ID --note "ユーザー回答: ..."
 
 ## Issue 運用
 
-標準ラベル:
+標準ラベル (外部 Issue から local RESULTS へ取り込む際の入口条件):
 
 - `devin-ready`: キューに取り込み可能
 - `devin-skip`: 同時に付いている場合は取り込み除外
 - `severity:blocker`, `severity:critical`, `severity:major`, `severity:minor`
 - `priority:urgent`, `priority:high`, `priority:low`
 
-同期は手動:
+同期は明示コマンドで行い、Issue を直接 SQLite queue へ登録せず、対象 repository の RESULTS に記録してから通常の import を通します。
 
 ```powershell
 python -m task_queue sync-github --repo C:\devin\kasugai_canvas
 ```
 
-トークンや認証情報を config / task / prompt / state MD に書かない。`gh` のログイン状態を利用する。
+完了時はローカルの実行ルールと検証結果を確定した後、結果のみを GitHub Issue へ報告します。Issue の close / label 操作などは repository mapping と利用者の承認が揃うまで自動化しません。トークンや認証情報を config / task / prompt / state MD に書かず、`gh` のログイン状態を利用します。

@@ -3,20 +3,25 @@
 最終更新: 2026-12-05 / 更新者: KASUGAI Devin Tauri 移行・検証セッション
 
 ## 未完了の課題
+- [ ] [origin:user] [severity:none] [priority:-100] Tauri にヘルプ画面を追加し、GitHub Docs と接続して表示する
+  - 状況: running
+  - メモ: run `R-1796444955291-1`。共有 DB では running ですが session_id / pid / prompt_path は空で、Devin Session 実行を確認できません。owner/repo 指定も未回答です。キュー表示と Devin 実行状態の区別が必要。
 - [ ] [origin:verification] [severity:major] Tauri UI と ACP 実行を接続し、実 Devin session で承認・完了・needs_user・切断復帰を E2E 検証する
-  - 状況: needs_user
-  - メモ: Rust + Tauri EXE と Python CLI はできている。実 ACP 作業はアカウント認証・ユーザー承認・実課題の作業影響を伴うため、このセッションでは実行していない。`docs/acp-integration.md` の手順から着手し、許可 UI は自動承認しない。
+  - 状況: ready
+  - メモ: Rust + Tauri EXE と Python CLI はできているが、EXE は Devin Sessions 一覧/既存チャットを直接制御しない。メイン AI が skill で共有キューを取得する方式。実 ACP 作業は認証・承認・実課題の作業影響を伴うため未実施。ユーザーが直接 ACP 制御を希望する場合は明示承認後に `docs/acp-integration.md` から実セッション E2E を行い、許可 UI は自動承認しない。
 - [ ] [origin:verification] [severity:major] watchdog の定期起動を Windows Task Scheduler に登録するか決める
-  - 状況: needs_user
+  - 状況: ready
   - メモ: `scripts/watchdog.cmd` と `watch-loop` は実装済み。ログオン時の常駐登録はユーザー環境へ永続的な自動起動設定を加えるため未実施。明示承認後に低頻度・監視専用で登録する。
 - [ ] [origin:verification] [severity:major] NSIS インストーラーと署名付き配布物を整備する
-  - 状況: needs_user
-  - メモ: Rust release EXE はビルド済み。Tauri `bundle.active` は false。インストーラー配布は未依頼/未検証であり、WebView2 Runtime の配布方針・署名も決めていない。
+  - 状況: ready
+  - メモ: 共有 DB で ready に変更されていますが、インストーラー方式・署名方針は未決です。実行前に要件を確認してください。
 - [ ] [origin:verification] [severity:major] Tauri UI に GitHub Issue 同期を追加する
-  - 状況: needs_user
-  - メモ: Python CLI の `sync-github` は `gh` CLI と `devin-ready` ラベルで同期済み。`git remote -v` は空で、認証済み `yamamoto-ryuzo` の `gh repo list` にも `kasugai_devin` はない。GitHub repo の作成/指定と、Tauri の認証・repo mapping をユーザーが決めるまで保留。既存のローカル変更は commit `d8053e0` 済みだが、この repo の GitHub Issue は未作成。
+  - 状況: ready
+  - メモ: `sync-github` は `gh` CLI と `devin-ready` を入口条件にするが、課題はまず対象 repo の `.devin/RESULTS.md` に追記してからローカルキューへ取り込む。GitHub は外部課題/結果台帳で、処理状態を直接制御しない。完了報告は結果のみ。`git remote -v` は空で対象 owner/repo が未指定のため、外部 API 接続と結果送信は保留。
 
 ## 完了した課題
+- [x] リポジトリ単位の処理許可/RESULTS自動取込、GitHub IssueのRESULTS経由、Mermaidフロー、全幅一覧を追加 — 検証: Rust 6件、Python 20件、docs 8件、pre-commit成功。WebView2 UIAでrepo selector/自動取込/全幅テーブルを確認。GitHub外部送信はowner/repo未指定のため未実施
+- [x] 概要を通知と分離し、判断待ち数を一覧/ナビ同一スナップショットで表示 — 検証: WebView2 UIAでqueue `0 回答待ち` とナビ `0件` を確認。RESULTS原文メモと現在state、状態変更ボタンをUIで区別し、並行refreshの古い描画を抑止
 - [x] Rust + Tauri v2 + Cargo + WebView2 の Windows アプリ本体を追加 — 検証: `cargo test` 3件成功、`cargo build --release` 成功、実 EXE 起動・WM_CLOSE 正常終了を確認 (2026-12-05)
 - [x] Tauri と Python CLI の SQLite schema / state directory を共有 — 検証: Rust schema compatibility test、claim/run 記録 test、Python CLI round-trip test 成功 (2026-12-05)
 - [x] 終了時のポート残留を防ぐ設計を確定 — 検証: 起動中 `netstat` で Tauri PID の TCP LISTENING なし、WM_CLOSE 後も process/port 残留なし。Tauri は HTTP listener を開かない (2026-12-05)
@@ -31,4 +36,6 @@
 - [x] DEV/通常版を同一 mutex で単一起動にし、DEV 優先 takeover と赤い DEV badge を追加 — 検証: WebView2 UIA normal→DEV切替、DEV中の通常起動拒否、marker/process cleanup、TCP listenerなし (2026-12-05)
 - [x] 会話全体の完了確認を実施 — ユーザー指示の実装項目は完了・検証済み。queue に ready/running はなく、4件の needs_user は認証・永続設定・配布方針・GitHub repo 指定の人手判断待ちとして維持 (<2026-12-05>)
 - [x] メイン画面を左サイドバーとタブで整理し、「確認待ち」を通知/判断待ち課題に分割 — 検証: WebView2 UIA で4画面切替、Python 15件、pre-commit、docs検査成功 (<2026-12-05>)
+- [x] Tauri に基本操作の「ヘルプ」画面を追加 — 検証: WebView2 UIA でヘルプ本文と GitHub Docs 未接続状態の表示を確認。GitHub repository 未指定のため外部 DOCS 接続は needs_user (<2026-12-05>)
+- [x] 判断待ち課題の経緯を展開表示し、チャット返信・返信後の再開を追加 — 検証: temporary SQLite DB の WebView2 UIA で詳細/メモ/通知、追記返信、再開を確認。Rust 6件・Python/docs 16件、security hooks 成功 (<2026-12-05>)
 - [x] リポジトリ名を `kasugai_devin` に確定し、ローカル Git を初期化 — 検証: `git status` で作業ツリーを確認 (2026-12-05)

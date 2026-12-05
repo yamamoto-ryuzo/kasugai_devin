@@ -6,14 +6,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from task_queue.__main__ import cmd_watch
 from task_queue.config import db_path, handoff_path, load_config
+from task_queue.github_sync import sync_repo
 from task_queue.handoff import build_handoff
 from task_queue.models import Task
 from task_queue.results_io import import_results, parse_results_md
-from task_queue.runner import permission_handler_factory
+from task_queue.runner import permission_handler_factory, run_next_once
 from task_queue.scheduler import eligible_tasks, next_task
 from task_queue.store import TaskStore
 
@@ -29,10 +31,11 @@ class QueueTest(unittest.TestCase):
         self.temp.cleanup()
 
     def add(self, task_id: str, *, origin="user", severity="none", **kwargs):
+        repo = kwargs.pop("repo", str(self.root))
         return self.store.add_task(
             id=task_id,
             title=task_id,
-            repo=str(self.root),
+            repo=repo,
             origin=origin,
             severity=severity,
             state=kwargs.pop("state", "ready"),
@@ -60,6 +63,65 @@ class QueueTest(unittest.TestCase):
 
         self.store.set_state("parent", "done")
         self.assertEqual(next_task(self.store).id, "dependent")
+
+    def test_start_run_rejects_a_second_active_queue_run(self):
+        first = self.add("first-run")
+        second = self.add("second-run")
+        self.store.start_run(first.id)
+
+        with self.assertRaisesRegex(RuntimeError, "another queue run"):
+            self.store.start_run(second.id)
+
+        self.assertEqual(self.store.get(second.id).state, "ready")
+
+    def test_paused_repository_is_excluded_from_ready_candidates(self):
+        paused = self.add("paused-repo-task", repo=str(self.root / "paused"))
+        active = self.add("active-repo-task", repo=str(self.root / "active"))
+        self.store.set_repository_enabled(paused.repo, False)
+
+        self.assertEqual([task.id for task in eligible_tasks(self.store)], [active.id])
+
+    def test_github_issue_is_staged_in_repo_results_before_queue_import(self):
+        repo = self.root / "github-target"
+        repo.mkdir()
+        issue = {
+            "number": 42,
+            "title": "GitHub request",
+            "body": "Keep this local detail",
+            "labels": [{"name": "devin-ready"}, {"name": "severity:major"}],
+            "url": "https://github.com/example/project/issues/42",
+        }
+        with patch("task_queue.github_sync.shutil.which", return_value="gh"), patch(
+            "task_queue.github_sync.subprocess.check_output",
+            return_value=json.dumps([issue]),
+        ):
+            imported = sync_repo(
+                self.store, github_repo="example/project", local_repo=str(repo)
+            )
+
+        results = (repo / ".devin" / "RESULTS.md").read_text(encoding="utf-8")
+        self.assertIn("[github_repo:example/project] [github_number:42]", results)
+        self.assertIn("Keep this local detail", results)
+        self.assertEqual(len(imported), 1)
+        self.assertEqual(imported[0].github_number, 42)
+        self.assertEqual(imported[0].repo, str(repo))
+
+    def test_waiting_task_requires_reply_and_preserves_original_note(self):
+        task = self.add("waiting-reply", state="needs_user")
+        self.store.set_state(task.id, "needs_user", user_note="Original question")
+
+        with self.assertRaisesRegex(ValueError, "user reply is required"):
+            self.store.set_state(task.id, "ready")
+        self.assertEqual(self.store.get(task.id).state, "needs_user")
+
+        self.store.set_state(task.id, "ready", user_note="Answer")
+        resumed = self.store.get(task.id)
+        self.assertEqual(resumed.state, "ready")
+        self.assertEqual(resumed.user_note, "Original question")
+        self.assertEqual(
+            [message["body"] for message in self.store.task_conversation(task.id) if message["speaker"] == "user"],
+            ["Answer"],
+        )
 
     def test_results_import_tags_and_deduplicates(self):
         results = self.root / "RESULTS.md"
@@ -99,6 +161,26 @@ class QueueTest(unittest.TestCase):
         self.assertIn("次に実行すべき課題", text)
         self.assertIn("next-task", text)
         self.assertIn("A/B のどちらか選択", text)
+
+    def test_task_conversation_is_persisted_and_included_in_worker_prompt(self):
+        task = self.add(
+            "chat-task",
+            state="needs_user",
+            description="確認したい内容",
+            user_note="A/B のどちらですか",
+        )
+        self.store.notify("選択肢を回答してください", task_id=task.id, level="needs_user")
+        self.store.add_task_message(task.id, "B を選択します")
+        conversation = self.store.task_conversation(task.id)
+        self.assertEqual(len(conversation), 2)
+        bodies = {entry["body"] for entry in conversation}
+        self.assertEqual(bodies, {"選択肢を回答してください", "B を選択します"})
+
+        self.store.set_state(task.id, "ready")
+        result = run_next_once(self.store, {"stateDir": str(self.root)})
+        prompt = Path(result["prompt"]).read_text(encoding="utf-8")
+        self.assertIn("A/B のどちらですか", prompt)
+        self.assertIn("B を選択します", prompt)
 
     def test_permission_allowlist_blocks_shell_chaining(self):
         requested = []

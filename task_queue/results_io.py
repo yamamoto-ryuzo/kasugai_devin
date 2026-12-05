@@ -13,7 +13,7 @@ import re
 from .models import Task
 from .store import TaskStore
 
-TAG_RE = re.compile(r"\[(origin|severity|mode|priority):([^\]]+)\]")
+TAG_RE = re.compile(r"\[(origin|severity|mode|priority|urgent|github_repo|github_number):([^\]]+)\]")
 NESTED_RE = re.compile(r"^\s+-\s*([^:：]+)[:：]\s*(.*)$")
 
 
@@ -57,20 +57,38 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
             priority = 0
         memo = str(nested.get("メモ", nested.get("memo", "")))
         status = str(nested.get("状況", nested.get("status", "")))
+        details = str(nested.get("詳細", nested.get("details", "")))
+        github_repo = tags.get("github_repo", "")
+        try:
+            github_number = int(tags["github_number"]) if "github_number" in tags else None
+        except ValueError:
+            github_number = None
         source = f"{path}: {title}"
         digest = hashlib.sha256(f"{repo}\0{title}".encode("utf-8")).hexdigest()[:12]
-        stable = f"results-{digest}"
+        stable = (
+            f"gh-{github_repo.replace('/', '-')}-{github_number}"
+            if github_repo and github_number is not None else f"results-{digest}"
+        )
         tasks.append(Task(
             id=stable or f"results-{abs(hash(title)) & 0xffffffff:x}",
             title=title,
             repo=repo,
-            description=(f"状況: {status}\nメモ: {memo}" if memo or status else ""),
+            description="\n".join(
+                line for line in (
+                    f"状況: {status}" if status else "",
+                    f"メモ: {memo}" if memo else "",
+                    f"詳細: {details}" if details else "",
+                ) if line
+            ),
             origin=origin if origin in {"user", "verification", "system"} else "verification",
             severity=severity if severity in {"none", "blocker", "critical", "major", "minor"} else "major",
             state="ready",
             priority=priority,
             execution_mode=mode if mode in {"attended", "unattended", "cloud", "manual"} else "attended",
             source_ref=source,
+            github_repo=github_repo,
+            github_number=github_number,
+            metadata={"urgent": tags.get("urgent", "").lower() == "true"},
         ))
         current = None
 
@@ -98,6 +116,7 @@ def parse_results_md(path: str | Path, repo: str) -> list[Task]:
 
 
 def import_results(store: TaskStore, path: str | Path, repo: str) -> list[Task]:
+    repo = store.register_repository(repo)
     imported = []
     for task in parse_results_md(path, repo):
         existing = store.get(task.id)
@@ -111,6 +130,7 @@ def import_results(store: TaskStore, path: str | Path, repo: str) -> list[Task]:
             task.last_error = existing.last_error
         store.upsert_task(task)
         imported.append(task)
+    store.mark_repository_imported(repo)
     return imported
 
 

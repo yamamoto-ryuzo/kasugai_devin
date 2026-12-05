@@ -187,12 +187,19 @@ def cmd_claim_next(args, cfg):
         try:
             from .scheduler import next_task
             from .runner import prepare_prompt
+            if store.active_runs() or store.list_tasks(states=["running"]):
+                print_json({"status": "busy", "message": "別の課題を実行中です"})
+                return
             task = next_task(store)
             if not task:
                 print_json({"status": "empty"})
                 return
             write_handoff(store, handoff_path(cfg), reason="before-claim")
-            run_id = store.start_run(task.id)
+            try:
+                run_id = store.start_run(task.id)
+            except RuntimeError as exc:
+                print_json({"status": "busy", "message": str(exc)})
+                return
             run_dir, prompt, handoff = prepare_prompt(task, cfg)
             store.update_run(run_id, prompt_path=str(prompt), handoff_path=str(handoff), result_path=str(run_dir / "result.json"))
             print_json({

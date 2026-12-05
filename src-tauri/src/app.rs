@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
     process::Child,
@@ -251,6 +251,7 @@ struct Task {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg(test)]
 struct ClaimedTask {
     task: Task,
     run_id: String,
@@ -264,6 +265,24 @@ struct Notification {
     level: String,
     message: String,
     created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Repository {
+    repo: String,
+    enabled: bool,
+    last_import_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationEntry {
+    id: String,
+    speaker: String,
+    body: String,
+    created_at: String,
+    kind: String,
 }
 
 struct ImportedResult {
@@ -288,6 +307,30 @@ fn new_id(prefix: &str) -> String {
         Utc::now().timestamp_millis(),
         ID_COUNTER.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+fn normalize_repo_path(repo: &str) -> Result<String, String> {
+    let normalized = repo
+        .trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_string();
+    if normalized.is_empty() {
+        return Err("リポジトリのパスは必須です".to_string());
+    }
+    Ok(normalized)
+}
+
+fn register_repository_in_db(db: &Connection, repo: &str) -> Result<String, String> {
+    let repo = normalize_repo_path(repo)?;
+    let timestamp = now();
+    db.execute(
+        "INSERT OR IGNORE INTO repositories(repo,enabled,created_at,updated_at)
+         VALUES(?1,1,?2,?2)",
+        params![repo, timestamp],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(repo)
 }
 
 fn shared_state_dir() -> PathBuf {
@@ -338,7 +381,19 @@ fn init_db(path: &PathBuf) -> Result<Connection, String> {
         CREATE TABLE IF NOT EXISTS notifications (
             id TEXT PRIMARY KEY, task_id TEXT NOT NULL DEFAULT '', level TEXT NOT NULL,
             message TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT NOT NULL DEFAULT ''
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS task_messages (
+            id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            speaker TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_messages_task ON task_messages(task_id,created_at);
+        CREATE TABLE IF NOT EXISTS repositories (
+            repo TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1,
+            last_import_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+        INSERT OR IGNORE INTO repositories(repo,enabled)
+            SELECT DISTINCT repo,1 FROM tasks WHERE repo!='';",
     )
     .map_err(|e| e.to_string())?;
     Ok(conn)
@@ -569,8 +624,16 @@ fn query_tasks(conn: &Connection, filter: &str) -> Result<Vec<Task>, String> {
     Ok(rows)
 }
 
-fn ready_candidates(conn: &Connection) -> Result<Vec<Task>, String> {
+fn ready_candidates(conn: &Connection, repo_filter: Option<&str>) -> Result<Vec<Task>, String> {
     let mut tasks = query_tasks(conn, "WHERE t.state='ready'")?;
+    let mut stmt = conn
+        .prepare("SELECT repo FROM repositories WHERE enabled=0")
+        .map_err(|e| e.to_string())?;
+    let disabled_repos = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(|e| e.to_string())?;
     let mut statement = conn
         .prepare("SELECT id,state FROM tasks")
         .map_err(|e| e.to_string())?;
@@ -583,7 +646,9 @@ fn ready_candidates(conn: &Connection) -> Result<Vec<Task>, String> {
         .map_err(|e| e.to_string())?;
     let current_time = now();
     tasks.retain(|task| {
-        (task.defer_until.is_empty() || task.defer_until <= current_time)
+        !disabled_repos.contains(&task.repo)
+            && repo_filter.map_or(true, |repo| task.repo == repo)
+            && (task.defer_until.is_empty() || task.defer_until <= current_time)
             && task
                 .depends_on
                 .iter()
@@ -594,20 +659,79 @@ fn ready_candidates(conn: &Connection) -> Result<Vec<Task>, String> {
 }
 
 #[tauri::command]
-fn list_tasks(state: State<'_, AppState>) -> Result<Vec<Task>, String> {
+fn list_tasks(state: State<'_, AppState>, repo: Option<String>) -> Result<Vec<Task>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    let repo = repo
+        .filter(|repo| !repo.trim().is_empty())
+        .map(|repo| normalize_repo_path(&repo))
+        .transpose()?;
     let mut tasks = query_tasks(
         &db,
         "WHERE t.state IN ('inbox','ready','running','needs_user','blocked','deferred')",
     )?;
+    if let Some(repo) = repo {
+        tasks.retain(|task| task.repo == repo);
+    }
     sort_tasks(&mut tasks);
     Ok(tasks)
 }
 
 #[tauri::command]
-fn next_task(state: State<'_, AppState>) -> Result<Option<Task>, String> {
+fn next_task(state: State<'_, AppState>, repo: Option<String>) -> Result<Option<Task>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    Ok(ready_candidates(&db)?.into_iter().next())
+    let repo = repo
+        .filter(|repo| !repo.trim().is_empty())
+        .map(|repo| normalize_repo_path(&repo))
+        .transpose()?;
+    Ok(ready_candidates(&db, repo.as_deref())?.into_iter().next())
+}
+
+#[tauri::command]
+fn list_repositories(state: State<'_, AppState>) -> Result<Vec<Repository>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut stmt = db
+        .prepare("SELECT repo,enabled,last_import_at FROM repositories ORDER BY repo")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(Repository {
+                repo: row.get(0)?,
+                enabled: row.get::<_, i64>(1)? != 0,
+                last_import_at: row.get(2)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let repositories = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(repositories)
+}
+
+#[tauri::command]
+fn register_repository(state: State<'_, AppState>, repo: String) -> Result<String, String> {
+    let repo = normalize_repo_path(&repo)?;
+    if !PathBuf::from(&repo).is_dir() {
+        return Err("指定したリポジトリのフォルダが見つかりません".to_string());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    register_repository_in_db(&db, &repo)
+}
+
+#[tauri::command]
+fn set_repository_enabled(
+    state: State<'_, AppState>,
+    repo: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let repo = normalize_repo_path(&repo)?;
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    register_repository_in_db(&db, &repo)?;
+    db.execute(
+        "UPDATE repositories SET enabled=?1,updated_at=?2 WHERE repo=?3",
+        params![i64::from(enabled), now(), repo],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -620,7 +744,7 @@ fn add_task(
     severity: Option<String>,
 ) -> Result<String, String> {
     let title = title.trim();
-    let repo = repo.trim();
+    let repo = normalize_repo_path(&repo)?;
     if title.is_empty() || repo.is_empty() {
         return Err("タイトルと対象リポジトリは必須です".to_string());
     }
@@ -635,6 +759,7 @@ fn add_task(
     let created_at = now();
     let id = new_id("T");
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    register_repository_in_db(&db, &repo)?;
     db.execute(
         "INSERT INTO tasks (
             id,title,repo,description,origin,severity,state,priority,execution_mode,
@@ -648,11 +773,21 @@ fn add_task(
     Ok(id)
 }
 
-fn import_results_into_db(db: &mut Connection, tasks: &[ImportedResult]) -> Result<usize, String> {
+fn import_results_into_db(
+    db: &mut Connection,
+    tasks: &[ImportedResult],
+    repo: &str,
+) -> Result<usize, String> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let timestamp = now();
+    tx.execute(
+        "INSERT OR IGNORE INTO repositories(repo,enabled,created_at,updated_at)
+         VALUES(?1,1,?2,?2)",
+        params![repo, timestamp],
+    )
+    .map_err(|e| e.to_string())?;
     let mut imported = 0;
     for task in tasks {
         let changed = tx
@@ -683,6 +818,11 @@ fn import_results_into_db(db: &mut Connection, tasks: &[ImportedResult]) -> Resu
             .map_err(|e| e.to_string())?;
         imported += changed;
     }
+    tx.execute(
+        "UPDATE repositories SET last_import_at=?1,updated_at=?1 WHERE repo=?2",
+        params![timestamp, repo],
+    )
+    .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(imported)
 }
@@ -690,26 +830,56 @@ fn import_results_into_db(db: &mut Connection, tasks: &[ImportedResult]) -> Resu
 #[tauri::command]
 fn import_results(state: State<'_, AppState>, path: String, repo: String) -> Result<usize, String> {
     let path = path.trim();
-    let repo = repo.trim();
-    if path.is_empty() || repo.is_empty() {
+    let repo = normalize_repo_path(&repo)?;
+    if path.is_empty() {
         return Err("RESULTS.md と対象リポジトリのパスは必須です".to_string());
     }
-    let tasks = parse_results_file(path, repo)?;
+    let tasks = parse_results_file(path, &repo)?;
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    import_results_into_db(&mut db, &tasks)
+    import_results_into_db(&mut db, &tasks, &repo)
 }
 
 #[tauri::command]
-fn list_notifications(state: State<'_, AppState>) -> Result<Vec<Notification>, String> {
+fn import_repository_results(state: State<'_, AppState>, repo: String) -> Result<usize, String> {
+    let repo = normalize_repo_path(&repo)?;
+    let root = PathBuf::from(&repo);
+    if !root.is_dir() {
+        return Err("指定したリポジトリのフォルダが見つかりません".to_string());
+    }
+    let results_path = root.join(".devin").join("RESULTS.md");
+    if !results_path.is_file() {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        register_repository_in_db(&db, &repo)?;
+        return Err("このリポジトリに .devin/RESULTS.md がありません".to_string());
+    }
+    let tasks = parse_results_file(&results_path.to_string_lossy(), &repo)?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    import_results_into_db(&mut db, &tasks, &repo)
+}
+
+#[tauri::command]
+fn list_notifications(
+    state: State<'_, AppState>,
+    repo: Option<String>,
+) -> Result<Vec<Notification>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    let repo = repo
+        .filter(|repo| !repo.trim().is_empty())
+        .map(|repo| normalize_repo_path(&repo))
+        .transpose()?;
     let mut stmt = db
         .prepare(
-            "SELECT id,task_id,level,message,created_at
-             FROM notifications WHERE read_at='' ORDER BY created_at",
+            "SELECT n.id,n.task_id,n.level,n.message,n.created_at
+             FROM notifications n
+             WHERE n.read_at=''
+               AND (?1 IS NULL OR n.task_id='' OR EXISTS(
+                   SELECT 1 FROM tasks t WHERE t.id=n.task_id AND t.repo=?1
+               ))
+             ORDER BY n.created_at",
         )
         .map_err(|e| e.to_string())?;
     let notifications = stmt
-        .query_map([], |row| {
+        .query_map(params![repo], |row| {
             Ok(Notification {
                 id: row.get(0)?,
                 task_id: row.get(1)?,
@@ -722,6 +892,100 @@ fn list_notifications(state: State<'_, AppState>) -> Result<Vec<Notification>, S
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok(notifications)
+}
+
+#[tauri::command]
+fn list_task_conversation(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<Vec<ConversationEntry>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    list_task_conversation_from_db(&db, &task_id)
+}
+
+fn list_task_conversation_from_db(
+    db: &Connection,
+    task_id: &str,
+) -> Result<Vec<ConversationEntry>, String> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id,'system' AS speaker,message AS body,created_at,'notification' AS kind
+               FROM notifications WHERE task_id=?1
+             UNION ALL
+             SELECT id,speaker,body,created_at,'message' AS kind
+               FROM task_messages WHERE task_id=?1
+             ORDER BY created_at,id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![task_id], |row| {
+            Ok(ConversationEntry {
+                id: row.get(0)?,
+                speaker: row.get(1)?,
+                body: row.get(2)?,
+                created_at: row.get(3)?,
+                kind: row.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn send_task_reply(
+    state: State<'_, AppState>,
+    task_id: String,
+    message: String,
+    resume: bool,
+) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    send_task_reply_to_db(&mut db, &task_id, &message, resume)
+}
+
+fn send_task_reply_to_db(
+    db: &mut Connection,
+    task_id: &str,
+    message: &str,
+    resume: bool,
+) -> Result<(), String> {
+    let body = message.trim();
+    if body.is_empty() {
+        return Err("返信を入力してください".to_string());
+    }
+    if body.chars().count() > 8000 {
+        return Err("返信は8000文字以内にしてください".to_string());
+    }
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let task_state: String = tx
+        .query_row(
+            "SELECT state FROM tasks WHERE id=?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if task_state != "needs_user" {
+        return Err("判断待ちではない課題には返信できません".to_string());
+    }
+    let created_at = now();
+    tx.execute(
+        "INSERT INTO task_messages(id,task_id,speaker,body,created_at) VALUES(?1,?2,'user',?3,?4)",
+        params![new_id("M"), task_id, body, created_at],
+    )
+    .map_err(|e| e.to_string())?;
+    if resume {
+        tx.execute(
+            "UPDATE tasks SET state='ready',updated_at=?1 WHERE id=?2 AND state='needs_user'",
+            params![created_at, task_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE notifications SET read_at=?1 WHERE task_id=?2 AND read_at=''",
+            params![created_at, task_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -761,8 +1025,20 @@ fn set_task_state(
     {
         return Err("許可されていない状態です".to_string());
     }
-    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
     let note = note.unwrap_or_default();
+    if next_state == "ready" {
+        let current_state: String = db
+            .query_row(
+                "SELECT state FROM tasks WHERE id=?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if current_state == "needs_user" {
+            return send_task_reply_to_db(&mut db, &task_id, &note, true);
+        }
+    }
     let changed = db
         .execute(
             "UPDATE tasks SET state=?1,user_note=CASE WHEN ?2='' THEN user_note ELSE ?2 END,updated_at=?3
@@ -793,17 +1069,27 @@ fn set_task_state(
     Ok(())
 }
 
-#[tauri::command]
-fn claim_next(state: State<'_, AppState>) -> Result<Option<ClaimedTask>, String> {
-    let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    claim_next_from_db(&mut db)
-}
-
+#[cfg(test)]
 fn claim_next_from_db(db: &mut Connection) -> Result<Option<ClaimedTask>, String> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let Some(mut task) = ready_candidates(&tx)?.into_iter().next() else {
+    let active_run: i64 = tx
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM tasks WHERE state='running'
+                UNION ALL
+                SELECT 1 FROM runs WHERE status='running'
+            )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if active_run != 0 {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
+    let Some(mut task) = ready_candidates(&tx, None)?.into_iter().next() else {
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(None);
     };
@@ -947,12 +1233,17 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_tasks,
             next_task,
+            list_repositories,
+            register_repository,
+            set_repository_enabled,
             add_task,
             import_results,
+            import_repository_results,
             list_notifications,
+            list_task_conversation,
+            send_task_reply,
             mark_notification_read,
             set_task_state,
-            claim_next,
             heartbeat,
             finish_run,
             db_location,
@@ -1020,6 +1311,95 @@ mod tests {
         ] {
             assert!(columns.iter().any(|column| column == required));
         }
+        let message_columns = db
+            .prepare("PRAGMA table_info(task_messages)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        for required in ["id", "task_id", "speaker", "body", "created_at"] {
+            assert!(message_columns.iter().any(|column| column == required));
+        }
+        let repository_columns = db
+            .prepare("PRAGMA table_info(repositories)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        for required in ["repo", "enabled", "last_import_at"] {
+            assert!(repository_columns.iter().any(|column| column == required));
+        }
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn needs_user_reply_is_persisted_and_resumes_only_when_requested() {
+        let (path, mut db) = temp_db();
+        insert_task(&db, "reply-task", "user", "none", "{}", "[]");
+        db.execute(
+            "UPDATE tasks SET state='needs_user',user_note='Original question' WHERE id='reply-task'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO notifications(id,task_id,level,message,created_at)
+             VALUES('N-test','reply-task','needs_user','Please choose A or B',?1)",
+            params![now()],
+        )
+        .unwrap();
+
+        send_task_reply_to_db(&mut db, "reply-task", "I choose A", false).unwrap();
+        let state: String = db
+            .query_row("SELECT state FROM tasks WHERE id='reply-task'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(state, "needs_user");
+        let conversation = list_task_conversation_from_db(&db, "reply-task").unwrap();
+        assert_eq!(conversation.len(), 2);
+        assert!(conversation
+            .iter()
+            .any(|entry| entry.kind == "notification" && entry.body == "Please choose A or B"));
+        assert!(conversation
+            .iter()
+            .any(|entry| entry.kind == "message" && entry.body == "I choose A"));
+        assert!(send_task_reply_to_db(&mut db, "reply-task", "  ", true).is_err());
+        let state: String = db
+            .query_row("SELECT state FROM tasks WHERE id='reply-task'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(state, "needs_user");
+
+        send_task_reply_to_db(&mut db, "reply-task", "I choose A", true).unwrap();
+        let (state, note): (String, String) = db
+            .query_row(
+                "SELECT state,user_note FROM tasks WHERE id='reply-task'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "ready");
+        assert_eq!(note, "Original question");
+        let unread: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM notifications WHERE task_id='reply-task' AND read_at=''",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(unread, 0);
+        let conversation = list_task_conversation_from_db(&db, "reply-task").unwrap();
+        assert_eq!(
+            conversation
+                .iter()
+                .filter(|entry| entry.kind == "message" && entry.speaker == "user")
+                .count(),
+            2
+        );
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -1061,7 +1441,7 @@ mod tests {
             r#"["missing-parent"]"#,
         );
 
-        let titles = ready_candidates(&db)
+        let titles = ready_candidates(&db, None)
             .unwrap()
             .into_iter()
             .map(|task| task.id)
@@ -1070,6 +1450,22 @@ mod tests {
             titles,
             ["user-urgent", "user-ordinary", "verification-blocker"]
         );
+        db.execute(
+            "UPDATE tasks SET repo='C:\\devin\\paused-repo' WHERE id='user-ordinary'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO repositories(repo,enabled) VALUES('C:\\devin\\paused-repo',0)",
+            [],
+        )
+        .unwrap();
+        let enabled_titles = ready_candidates(&db, None)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>();
+        assert_eq!(enabled_titles, ["user-urgent", "verification-blocker"]);
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -1078,6 +1474,7 @@ mod tests {
     fn claim_creates_a_running_record_in_shared_schema() {
         let (path, mut db) = temp_db();
         insert_task(&db, "new-user-task", "user", "none", "{}", "[]");
+        insert_task(&db, "second-user-task", "user", "none", "{}", "[]");
         let claim = claim_next_from_db(&mut db).unwrap().unwrap();
         assert_eq!(claim.task.state, "running");
         assert_eq!(claim.task.attempts, 1);
@@ -1089,6 +1486,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "running");
+        assert!(claim_next_from_db(&mut db).unwrap().is_none());
+        let waiting_state: String = db
+            .query_row(
+                "SELECT state FROM tasks WHERE id='second-user-task'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(waiting_state, "ready");
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -1111,13 +1517,13 @@ mod tests {
         assert_eq!(tasks[0].origin, "verification");
         assert_eq!(tasks[0].severity, "blocker");
         assert!(tasks[0].description.contains("再現手順"));
-        assert_eq!(import_results_into_db(&mut db, &tasks).unwrap(), 1);
+        assert_eq!(import_results_into_db(&mut db, &tasks, repo).unwrap(), 1);
         db.execute(
             "UPDATE tasks SET state='needs_user',user_note='回答待ち' WHERE id=?1",
             params![tasks[0].id],
         )
         .unwrap();
-        assert_eq!(import_results_into_db(&mut db, &tasks).unwrap(), 1);
+        assert_eq!(import_results_into_db(&mut db, &tasks, repo).unwrap(), 1);
         let (state, note): (String, String) = db
             .query_row(
                 "SELECT state,user_note FROM tasks WHERE id=?1",

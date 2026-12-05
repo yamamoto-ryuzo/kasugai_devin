@@ -22,3 +22,23 @@
 - Sidebar UI refinement: title/DEV/refresh moved into the gray left rail; the `確認待ち` group has separate `通知` and `判断待ちの課題` tabs. WebView2 UIA switched Overview, Queue, Notifications, and Waiting Tasks successfully; 15 Python tests passed.
 
 Known user-decision gaps are tracked in `.devin/RESULTS.md`: ACP live session E2E, Task Scheduler registration, NSIS/signing policy, and GitHub repo creation/mapping. Tauri RESULTS import/notifications and DEV-priority single-instance behavior are implemented and UIA-verified.
+
+## 2026-12-05 — Help and needs-user conversation
+
+- In-app Help tab explains intake, queue priority, needs-user handling, handoff, and GitHub Docs status. WebView2 UIA confirmed the content. GitHub Docs remains unconnected because this worktree has no remote and no `kasugai_devin` repository is available in the authenticated account.
+- Needs-user tasks expand to show stored task details, `user_note`, notifications, and replies. The UI states that unrelated historical Devin chat transcripts were not saved and cannot be reconstructed.
+- Replies are appended to shared SQLite `task_messages`. Sending can either leave the task in `needs_user` or atomically resume it to `ready`; resume marks notifications read. Python worker prompts include the stored note, notifications, and chat messages.
+- Isolated WebView2 UIA verified expansion, context/notification display, append-only reply, and reply+resume. SQLite confirmed `ready`, original note preserved, both replies persisted, and no unread task notifications.
+- Rust tests: 6 passed. Python/docs tests: 16 passed. Docs links and minimum 12px font passed. Pre-commit security hooks passed.
+- Architecture clarification: Tauri organizes the queue, not Devin Sessions. The main AI consumes ready tasks through its orchestration skill; direct ACP session control remains behind the existing needs-user E2E task.
+
+## 2026-12-05 — Repository controls, GitHub staging, and queue counts
+
+- Added a shared `repositories` table; repository selection auto-imports `<repo>/.devin/RESULTS.md`, and the per-repository processing toggle excludes ready tasks in both Rust and Python without deleting them.
+- GitHub `sync-github` now stages approved issues into the target repository's RESULTS before normal queue import. GitHub stays an external issue/result ledger; no live GitHub write/report was attempted because owner/repo mapping is still unconfirmed.
+- Added Mermaid flow diagrams to `docs/queue-policy.md` and the queue technical manual. The diagram covers repository selection, auto-import, repo pause, priority scheduling, human decisions, main-AI execution, and results reporting.
+- The Overview has no Tauri claim action. Rust/Python claim paths enforce one active run; empty replies cannot resume a `needs_user` task.
+- Queue count mismatch clarification: queue chips and left navigation use the same selected-repository task snapshot. `RESULTS記載` text is source memo, not SQLite state; action label is now `判断待ちにする`. A refresh generation guard prevents older overlapping requests from overwriting newer counts.
+- WebView2 UIA confirmed the current screen shows `0 回答待ち` in the queue and `判断待ち課題、0件` in navigation. Full-width table measured 1646px with the issue column at 610px on the test display.
+- Verification: `cargo fmt --all -- --check`, 6 Rust tests, 20 Python tests, 8 docs tests, `node --check src/app.js`, release build, `git diff --check`, and all pre-commit security hooks passed.
+- Shared queue at handoff: 4 ready, 1 running, 6 done, 0 needs_user, 0 unread. `R-d815c6faea9d` (Overview) was finalized and repository-control task `results-b825c8946f7f` was marked done after verification. `R-1796444955291-1` remains running with blank `session_id`, `pid`, and prompt path. It is not verified as a Devin Session and needs user direction before requeue/interruption.

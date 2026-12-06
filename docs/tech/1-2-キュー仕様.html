@@ -1,49 +1,22 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-2 キューと優先順位 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>技術資料</span></div>
-<header class="article-head"><div class="eyebrow">TECH / 02</div><h1>キューと優先順位</h1><p>課題・状態・会話・run/試行・通知・完了記録は各repoの `.devin/RESULTS.md` が唯一の正本です。</p></header>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>TECH</span></div>
+  <header class="article-head"><div class="eyebrow">TECH / 02</div><h1>キューと優先順位</h1><p>RESULTS を正本にした deterministic queue です。</p></header>
   <article class="article-body">
-    <h2>キーと起源</h2>
-    <p>task は一意 ID、title、repo、origin、severity、state、priority、execution mode、依存課題、検証内容、最大試行数を持ちます。起源は <code>user</code> / <code>verification</code> / <code>system</code>。</p>
-    <h2>ソート契約</h2>
-    <pre>urgent user
-ordinary user
-verification blocker
-verification critical
-verification major
-verification minor / none
-system</pre>
-    <p>帯域内ソートは数値 priority 昇順、created_at 昇順、ID 昇順です。実装は `task_queue/models.py:priority_rank/sort_key` が正本。</p>
-    <h2>状態遷移と依存</h2>
-    <p>自動候補は `state=ready` かつ defer_until が期限内で、依存 task がすべて done の項目です。needs_user、blocked、deferred は別の ready 課題を妨げません。</p>
-    <h2>rate limit の延期と再開</h2>
-    <p><code>finish-run</code> / EXE→ACP実行の失敗文字列に <code>429</code>、<code>rate limit</code>、<code>Retry-After</code>、または日本語の再試行指示がある場合、<code>task_queue/rate_limit.py</code> が待機秒数を抽出します。課題は <code>state=ready</code> のまま <code>defer_until</code> に「待機秒数 + rateLimitBufferSec(既定600秒)」を持ち、期限まで <code>ready_candidates</code> / <code>eligible_tasks</code> から外れます。再開条件と元エラーは <code>Devin管理:</code> JSON の <code>defer_until</code> と <code>_rate_limit_retry</code> に保存され、Rust/Python双方のprojectionがRESULTS.mdから復元します。</p>
-    <p><code>resume-due</code> は期限が来た rate-limit 課題だけを確認します。通常の優先順位が先ならその課題を飛ばしません。<code>install-auto-resume</code> は Windows Task Scheduler に5分間隔(変更可)の確認を登録し、期限後に <code>resume-due --execute</code> を呼びます。</p>
-    <h2>判断待ちの会話履歴</h2>
-<p>ユーザー返信・通知・run履歴・試行回数は課題行の `Devin管理:` JSON に保存し、起動時にメモリ内projectionを再構成します。Tauri/CLI の変更はRESULTSへ先に書戻します。外部サービス上にしかないチャット全文は復元しません。</p>
-    <h2>リポジトリ単位の制御フロー</h2>
-<p>EXE は登録repoの `.devin/RESULTS.md` を一画面に集約します。追加/状態変更/完了/通知/会話は対象RESULTSへ書戻します。SQLiteはプロセス内だけの再構成可能なソートprojectionで、永続化やプロセス間同期には使いません。処理許可が無効なrepoの `ready` 課題は候補から外します。GitHub Issueは先に対象RESULTSへ記載し、既存skillで処理、完了後に結果だけ報告します。</p>
-    <pre class="mermaid">flowchart TD
-      G[GitHub Issue] -- 課題を記録 --> R[対象 repo の RESULTS.md]
-      H[人が repo を登録・選択] --> I[RESULTS を自動取込]
-R --> I --> Q[process-local 一時 projection]
-      H --> P{repo の処理許可}
-      P -- 停止 --> X[ready を保持し候補外]
-      P -- 許可 --> S[優先順位で1件選択]
-      Q --> S --> U{人の判断が必要か}
-      U -- はい --> N[通知・チャットで回答待ち]
-      N --> Q
-      U -- いいえ --> A[メイン AI が既存 skill で処理]
-      A --> V[既存 skill が検証・RESULTS 完了記録]
-      V -->|状態同期| Q
-      V --> C{GitHub と関連付け済みか}
-      C -- はい --> O[結果だけ GitHub へ報告]
-      C -- いいえ --> L[ローカル完了]
-      A -. Tauri は Devin Session を直接操作しない .-> D[ACP は別途承認]
-    </pre>
-    <h2>インポート契約</h2>
-<ul><li>起動時に登録repoのRESULTSを集約し、個別repo選択時も自動再取込。タグ無しは verification/major 扱い。</li><li>標準の `状況: ready` / `needs_user` / `blocked` 等と完了欄の `[x]` を正本状態として同期。自由記述の状況は説明メモ。</li><li>GUI/skillによる課題追加・状態変更・完了・通知・会話は該当repoのRESULTSに書き戻す。SQLiteは起動中だけの一時projection。</li><li>GitHub Issueは対象repoのRESULTSを経由して既存skillで処理し、`report-github-result` は結果コメントのみを冪等投稿する。Issue close/label変更はしない。</li></ul>
-    <p>完全な規約: <a href="../queue-policy.md">queue-policy.md</a></p>
+    <h2>選択ルール</h2>
+    <p>urgent user、通常 user、verification severity、system の順です。同じ帯では priority、作成日時、id で決定的に並べます。子課題はルート親課題の順位を引き継ぎ、同じ親課題 scope をまとめて選びます。</p>
+    <h2>親課題 lineage</h2>
+    <p>派生課題は <code>--parent-task-id</code> でルート親課題の子として登録します。lineage は <code>親課題</code> / <code>ルート課題</code> 行と <code>Devin管理</code> JSON の <code>_lineage</code> に保存され、RESULTS 再読込で復元されます。</p>
+    <pre>python -m task_queue claim-next --parent-task-id ROOT_TASK_ID
+python -m task_queue lineage TASK_ID</pre>
+    <h2>run</h2>
+    <pre>ready → running → done / needs_user / ready / blocked
+親課題 + 子未完 → deferred → 全子完了で done</pre>
+    <p>claim は単一プロセス内の一時 projection で原子的に行い、同時実行は1件です。状態の正本は RESULTS に書き戻されます。</p>
+    <h2>rate limit</h2>
+    <p>待機指示がある場合は指定待機時間 + <code>rateLimitBufferSec</code>(既定600秒)の <code>defer_until</code> まで候補から外します。期限後は通常の queue 順で再開します。専用の自動再開コマンドは削除済みです。</p>
+    <h2>RESULTS metadata</h2>
+    <p><code>- Devin管理:</code> 行は run/session metadata を含む機械可読行です。整形・削除・再生成しません。</p>
   </article>
-</main></div><script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"strict"});</script></body></html>
+</main></div></body></html>

@@ -86,7 +86,7 @@ def sync_repo(store: TaskStore, *, github_repo: str, local_repo: str) -> list[Ta
 
 
 def report_completed_result(store: TaskStore, task_id: str) -> dict[str, str | bool]:
-    """Post only the local completion summary; never close or relabel the issue."""
+    """Post the detailed completion result and close the corresponding issue."""
     task = store.get(task_id)
     if not task:
         raise KeyError(task_id)
@@ -105,16 +105,18 @@ def report_completed_result(store: TaskStore, task_id: str) -> dict[str, str | b
     raw = subprocess.check_output(
         [
             "gh", "issue", "view", str(task.github_number),
-            "--repo", task.github_repo, "--json", "comments",
+            "--repo", task.github_repo, "--json", "comments,state",
         ],
         text=True,
         encoding="utf-8",
     )
-    comments = json.loads(raw or "{}").get("comments") or []
-    if any(marker in str(comment.get("body", "")) for comment in comments if isinstance(comment, dict)):
-        record_github_report(task, str(row["run_id"]))
-        return {"reported": False, "reason": "already_reported"}
-
+    issue = json.loads(raw or "{}")
+    comments = issue.get("comments") or []
+    already_reported = any(
+        marker in str(comment.get("body", ""))
+        for comment in comments
+        if isinstance(comment, dict)
+    )
     body = "\n".join(
         [
             "## KASUGAI Devin 完了結果",
@@ -125,11 +127,42 @@ def report_completed_result(store: TaskStore, task_id: str) -> dict[str, str | b
             marker,
         ]
     )
-    subprocess.check_call(
+    close_body = "\n".join(
         [
-            "gh", "issue", "comment", str(task.github_number),
-            "--repo", task.github_repo, "--body", body,
+            "## KASUGAI Devin 完了確認",
+            "",
+            summary,
+            "",
+            "上記の完了報告どおり修正・検証が完了したため、この Issue を close します。",
+            marker,
         ]
     )
-    record_github_report(task, str(row["run_id"]))
-    return {"reported": True, "issue": f"{task.github_repo}#{task.github_number}"}
+    reported = False
+    if not already_reported:
+        subprocess.check_call(
+            [
+                "gh", "issue", "comment", str(task.github_number),
+                "--repo", task.github_repo, "--body", body,
+            ]
+        )
+        reported = True
+
+    closed = False
+    if str(issue.get("state") or "").upper() != "CLOSED":
+        subprocess.check_call(
+            [
+                "gh", "issue", "close", str(task.github_number),
+                "--repo", task.github_repo, "--comment", close_body,
+            ]
+        )
+        closed = True
+
+    record_github_report(task, str(row["run_id"]), closed=True)
+    result: dict[str, str | bool] = {
+        "reported": reported,
+        "closed": closed,
+        "issue": f"{task.github_repo}#{task.github_number}",
+    }
+    if already_reported:
+        result["reason"] = "already_reported"
+    return result

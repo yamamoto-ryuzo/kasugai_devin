@@ -10,5 +10,3 @@ config/config.local.json
 *.pyc
 dist/
 build/
-src-tauri/target/
-src-tauri/gen/

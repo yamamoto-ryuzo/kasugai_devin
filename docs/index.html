@@ -1,72 +1,36 @@
 <!doctype html>
-<html lang="ja">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KASUGAI Devin — 課題解決オーケストレーション</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="nav.js" defer></script>
-</head>
-<body>
-  <div class="doc-shell">
-    <aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside>
-    <main class="page">
-      <header class="hero">
-        <div class="eyebrow">OPERATIONS MANUAL / 01</div>
-        <h1>KASUGAI<br><em>Devin</em></h1>
-        <p class="hero-lead">課題はキューへ。解決はメイン AI へ。<br>止まっても、状態を残して次のセッションから続けられる仕組み。</p>
-        <div class="hero-stamp">MAIN AI<br><b>＋</b><br>QUEUE EXE</div>
-      </header>
-
-      <section class="intro">
-        <p class="kicker">SYSTEM PRINCIPLE</p>
-        <h2>AIを増やすのではなく、<br>仕事を整えて途切れにくくする。</h2>
-        <p>KASUGAI Devin は、メイン AI と課題解決スキルが1件ずつ課題を解くための補助システムです。ローカルのキューが優先順位・監視・通知・引き継ぎを受け持ち、実装と検証はメイン AI が担当します。ACP は必要な場面だけ接続します。</p>
-      </section>
-
-      <section class="flow-section">
-        <p class="kicker">THE WORK LOOP</p>
-        <h2>ひとつずつ、次へ。</h2>
-        <div class="flow">
-          <article><span>01 / INTAKE</span><h3>課題を集める</h3><p>Devin セッション入力・RESULTS・承認済み Issue を同じキューに記録。</p></article>
-          <article><span>02 / ORDER</span><h3>順番を決める</h3><p>ユーザー課題を先に。検証派生課題は重大度順に。</p></article>
-          <article><span>03 / SOLVE</span><h3>メイン AI が解く</h3><p>既存スキルと対象 repo のルールで、1件だけ実装・検証。</p></article>
-          <article><span>04 / RESUME</span><h3>状態を渡す</h3><p>停止時は handoff MD から新しいコンテキストへ。</p></article>
-        </div>
-      </section>
-
-      <section class="split">
-        <div>
-          <p class="kicker">PRIORITY</p>
-          <h2>ユーザーの声を先に。</h2>
-          <ol class="priority-list">
-            <li><b>Urgent</b><span>ユーザーが緊急と指定した課題</span></li>
-            <li><b>User</b><span>通常の新規入力課題</span></li>
-            <li><b>Blocker</b><span>検証で見つかった致命的な停止</span></li>
-            <li><b>Critical → Major → Minor</b><span>検証課題の重大度順</span></li>
-          </ol>
-        </div>
-        <div class="note-card">
-          <p class="kicker">HUMAN DECISION</p>
-          <h3>判断待ちは保留。<br>キューは止めない。</h3>
-          <p>確認が必要な課題は `needs_user` に退避し、通知 MD に質問と選択肢を残します。ほかの実行可能な課題は続けます。</p>
-          <a class="text-link" href="use/1-4-判断待ち.html">判断待ちの扱いを見る →</a>
-        </div>
-      </section>
-
-      <section>
-        <p class="kicker">START HERE</p>
-        <h2>使い方を選ぶ。</h2>
-        <div class="cards">
-          <a href="use/1-1-課題登録.html"><small>USER GUIDE / 01</small><b>課題を登録する</b><span>新しい依頼をキューへ載せる</span></a>
-          <a href="use/1-3-メインAI運用.html"><small>USER GUIDE / 03</small><b>メイン AI を動かす</b><span>claim・heartbeat・完了の流れ</span></a>
-          <a href="use/1-5-引き継ぎ.html"><small>USER GUIDE / 05</small><b>停止後に再開する</b><span>コンテキストを新しくして継続</span></a>
-          <a href="use/1-6-GUIとACP.html"><small>USER GUIDE / 06</small><b>GUI / EXE と ACP</b><span>補助アプリの操作と接続条件</span></a>
-          <a href="use/1-7-自動再開.html"><small>USER GUIDE / 07</small><b>利用上限後に再開する</b><span>待機時間+10分で自動復帰</span></a>
-        </div>
-      </section>
-      <footer>『メイン AI が解く。キューが順番を守る。状態 MD が続きを渡す。』</footer>
-    </main>
-  </div>
-</body>
-</html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KASUGAI Devin — 課題解決オーケストレーション — KASUGAI Devin</title><link rel="stylesheet" href="style.css"><script src="nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <header class="hero">
+    <div class="eyebrow">OPERATIONS MANUAL / 01</div>
+    <h1>KASUGAI<br><em>Devin</em></h1>
+    <p class="hero-lead">課題は RESULTS へ。解決は1課題専用 worker session へ。<br>全体フローだけを残した最小オーケストレーション。</p>
+    <div class="hero-stamp">MAIN AI<br><b>＋</b><br>RESULTS</div>
+  </header>
+  <section class="intro">
+    <p class="kicker">SYSTEM PRINCIPLE</p>
+    <h2>AIを増やすのではなく、<br>全体フローを単純にする。</h2>
+    <p>KASUGAI Devin は、課題の登録・優先順位・1課題1セッション実行・完了検証・watchdog だけを残した最小システムです。Tauri GUI、ACP 常時接続、旧 GUI、自動親ローテーション、installer、Task Scheduler 自動登録はいったん削除されています。</p>
+  </section>
+  <section class="flow-section">
+    <p class="kicker">THE WORK LOOP</p>
+    <h2>ひとつずつ、次へ。</h2>
+    <div class="flow">
+      <article><span>01 / CAPTURE</span><h3>課題を集める</h3><p>lifecycle hook・CLI・GitHub staging が RESULTS に登録。</p></article>
+      <article><span>02 / ORDER</span><h3>順番を決める</h3><p>ユーザー課題を先に。検証派生課題は重大度順に。</p></article>
+      <article><span>03 / SOLVE</span><h3>worker が解く</h3><p>親課題 scope の claim-next で1課題専用 session を起動。</p></article>
+      <article><span>04 / VERIFY</span><h3>検証して渡す</h3><p>completion-check、archive、GitHub報告、watchdog。</p></article>
+    </div>
+  </section>
+  <section>
+    <p class="kicker">START HERE</p>
+    <h2>使い方を選ぶ。</h2>
+    <div class="cards">
+      <a href="use/1-1-課題登録.html"><small>USER GUIDE / 01</small><b>課題を登録する</b><span>新しい依頼を RESULTS へ載せる</span></a>
+      <a href="use/1-3-メインAI運用.html"><small>USER GUIDE / 03</small><b>メイン AI を動かす</b><span>claim・heartbeat・完了の流れ</span></a>
+      <a href="use/1-5-引き継ぎ.html"><small>USER GUIDE / 05</small><b>停止後に再開する</b><span>handoff から継続</span></a>
+      <a href="tech/1-1-システム構成.html"><small>TECH / 01</small><b>システム構成</b><span>残したコンポーネントと責務</span></a>
+    </div>
+  </section>
+  <footer>『RESULTS が正本。worker が解く。watchdog が止まりを戻す。』</footer>
+</main></div></body></html>

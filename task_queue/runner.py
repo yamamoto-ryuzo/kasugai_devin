@@ -1,22 +1,18 @@
-"""Task preparation, execution supervision, and watchdog helpers."""
+"""Prompt preparation, queue locking, and watchdog helpers."""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
-import threading
 import time
 from typing import Any
 
-from .acp import AcpClient, AcpError
+from .cli_command import launcher_command
 from .config import handoff_path, notifications_path, state_dir
-from .handoff import write_handoff
-from .models import utcnow
-from .rate_limit import extract_wait_seconds
-from .scheduler import next_task
+from .models import lineage_root_id, utcnow
 from .store import TaskStore
+from .worker_control import task_worker_control_line
 
 
 class QueueLock:
@@ -43,7 +39,6 @@ class QueueLock:
                     except FileNotFoundError:
                         pass
                 except (PermissionError, ValueError, OSError, json.JSONDecodeError):
-                    # Do not remove a lock whose owner cannot be disproved.
                     return False
         return False
 
@@ -79,41 +74,15 @@ def git_dirty(repo: str) -> bool | None:
     return bool(out.strip())
 
 
-def permission_handler_factory(cfg: dict[str, Any], task_repo: str, on_needs_user=None):
-    allow = tuple(cfg.get("autoAllowCommands", []))
-
-    def handler(params: dict[str, Any]) -> str | None:
-        options = params.get("options") or []
-        allow_options = [o for o in options if str(o.get("kind", "")).startswith("allow")]
-        if not allow_options:
-            return None
-        subject = params.get("subject") or {}
-        command = ""
-        if isinstance(subject, dict):
-            command = str(subject.get("command") or "")
-        shell_tokens = (";", "&&", "||", "|", ">", "<", "`", "$", "\n", "\r")
-        if command and not any(token in command for token in shell_tokens):
-            try:
-                command_tokens = shlex.split(command, posix=False)
-            except ValueError:
-                command_tokens = []
-            for configured in allow:
-                try:
-                    safe_tokens = shlex.split(configured, posix=False)
-                except ValueError:
-                    safe_tokens = []
-                if safe_tokens and command_tokens[:len(safe_tokens)] == safe_tokens:
-                    return str(allow_options[0].get("optionId"))
-        if on_needs_user:
-            title = str(params.get("title") or "ACP 操作の許可")
-            description = str(params.get("description") or "")
-            on_needs_user(f"{title}: {description}".strip())
-        return None
-
-    return handler
-
-
-def build_worker_prompt(task, run_dir: Path, handoff: Path, conversation=None) -> str:
+def build_worker_prompt(
+    task,
+    run_dir: Path,
+    handoff: Path,
+    conversation=None,
+    *,
+    run_id: str = "",
+    launcher: str = "",
+) -> str:
     result_json = run_dir / "result.json"
     result_md = run_dir / "result.md"
     conversation_lines = [
@@ -121,9 +90,35 @@ def build_worker_prompt(task, run_dir: Path, handoff: Path, conversation=None) -
         for entry in (conversation or [])
     ]
     conversation_text = "\n".join(conversation_lines) or "(保存済みの通知/返信はありません)"
-    return f"""# KASUGAI Devin 課題実行依頼
+    control_header = task_worker_control_line(task.id, run_id) + "\n\n" if run_id else ""
+    root_id = lineage_root_id(task)
+    child_task_example = (
+        f'{launcher} add "新規課題タイトル" --repo "{task.repo}" --description "詳細" '
+        f'--origin verification --severity major --parent-task-id {root_id}'
+    )
+    run_control = ""
+    self_finish_step = ""
+    if run_id:
+        run_control = f"""
+### このセッションの run 管理(必須)
 
-あなたはメイン AI の1課題専任ワーカーです。会話全体ではなく、この課題だけを処理してください。
+- run_id: `{run_id}`
+- このセッションは `{task.id}` の専用ワーカーです。`claim-next` で別課題を取得せず、この課題以外を処理しないでください。
+- 作業の節目ごとに heartbeat を実行してください:
+  `{launcher} heartbeat --run-id {run_id}`
+- result ファイルと RESULTS 更新を終えたら、`verify-completion` skill(利用できない場合は同等の完了確認)で検証結果・RESULTS・queue 状態を照合し、`completion-check` が ok になることを確認してください:
+  `{launcher} completion-check {run_id}`
+- `completion-check` が失敗する間は `finish-run --status completed` が拒否されます。result JSON の summary/verification を修正してから再確認してください。
+- 停止前に必ずこのセッション自身が run を閉じてください:
+  - 完了: `{launcher} finish-run {run_id} --status completed --summary "実施内容と検証結果"`
+  - 判断待ち: `{launcher} finish-run {run_id} --status needs_user --note "ユーザーへ確認したい内容"`
+  - 失敗/中断: `{launcher} finish-run {run_id} --status failed --retry --error "原因"` (再試行不能なら `--retry` を外す)
+- `needs_user` で閉じた場合は、ユーザーへ確認内容を簡潔に尋ねて待ってください。ユーザーが返答したら、続きを始める前に `{launcher} resume-task {task.id}` を実行し、返された新しい run_id で管理を再開してください。
+"""
+        self_finish_step = "8. 完了・判断待ち・失敗のいずれかで `finish-run` するまで応答を終えない。completed の場合は `completion-check` が ok になってから閉じる。result ファイルを書いただけで run を open のまま残さない。\n"
+    return f"""{control_header}# KASUGAI Devin 課題実行依頼
+
+あなたは1課題専任ワーカーです。会話全体ではなく、この課題だけを処理してください。
 
 ## 課題
 - id: `{task.id}`
@@ -148,27 +143,37 @@ def build_worker_prompt(task, run_dir: Path, handoff: Path, conversation=None) -
 
 ## 必須手順
 1. 最初に対象リポジトリの `AGENTS.md`、`.devin/RESULTS.md`、必要なら `.devin/RESULTS.archive.md` を読む。
-2. 作業はこの課題に限定する。新規課題・回帰を見つけたら今の課題に混ぜず、対象リポジトリの `.devin/RESULTS.md` に別課題として追加する。
-3. 実装/修正だけでなく、可能な範囲で検証(テスト・ビルド・動作確認)を行う。
+2. 作業はこの課題に限定する。新規課題・回帰を見つけたら今の課題に混ぜず、ルート親課題 `{root_id}` の子課題として対象リポジトリの `.devin/RESULTS.md` に追加する。CLI例: `{child_task_example}`
+3. 実装/修正だけでなく、可能な範囲で検証(テスト・ビルド・動作確認)を行い、実行したコマンドと結果を記録する。
 4. 人の判断が必要な場合は推測で進めず、判断材料と選択肢を整理して `status` を `needs_user` にする。
 5. 完了/失敗/判断待ちにかかわらず、最後に以下2ファイルを必ず書く。
-   - `{result_json}` : JSON で `{{"status":"success|failed|needs_user","summary":"...","verification":"...","user_question":"..."}}`
+   - `{result_json}` : JSON で `{{"status":"success|failed|needs_user","summary":"...","verification":"実行した検証コマンドと結果","files":["変更した関連ファイル"],"user_question":"..."}}`
    - `{result_md}` : 人間向けの短い結果報告
-6. 対象リポジトリの `.devin/RESULTS.md` も従来スキルの約束に従って更新する。
+6. 対象リポジトリの `.devin/RESULTS.md` も従来スキルの約束に従って更新する。更新時は `- Devin管理:` 行を一字一句も変更・削除・再生成せず、対象課題ブロック内の最小差分に限定する。
 7. push・release・破壊的操作は明示的に指示されていない限り行わない。
+{self_finish_step}
+## run 制御
+{run_control or '(親オーケストレーターが run を閉じます。ワーカーは result ファイルと RESULTS 更新に専念してください。)'}
 
 ## オーケストレーション状態
 {handoff}
 """
 
 
-def prepare_prompt(task, cfg: dict[str, Any], conversation=None) -> tuple[Path, Path, Path]:
+def prepare_prompt(task, cfg: dict[str, Any], conversation=None, *, run_id: str = "") -> tuple[Path, Path, Path]:
     run_dir = state_dir(cfg) / "runs" / f"{task.id}-{int(time.time())}"
     run_dir.mkdir(parents=True, exist_ok=True)
     handoff = handoff_path(cfg)
     prompt = run_dir / "prompt.md"
     prompt.write_text(
-        build_worker_prompt(task, run_dir, handoff, conversation=conversation),
+        build_worker_prompt(
+            task,
+            run_dir,
+            handoff,
+            conversation=conversation,
+            run_id=run_id,
+            launcher=launcher_command(cfg),
+        ),
         encoding="utf-8",
     )
     return run_dir, prompt, handoff
@@ -188,146 +193,3 @@ def write_notifications_file(store: TaskStore, cfg: dict[str, Any]) -> Path:
         lines.append(f"  - created: {row['created_at']}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
-
-
-def read_result(run_dir: Path) -> dict[str, Any] | None:
-    path = run_dir / "result.json"
-    if not path.exists():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        return {"status": "failed", "summary": f"result.json を解釈できません: {exc}"}
-
-
-def requeue_task_after_failure(store: TaskStore, cfg: dict[str, Any], task, error: str) -> dict[str, Any]:
-    retry_wait = extract_wait_seconds(error)
-    if task.attempts < task.max_attempts and retry_wait is not None:
-        scheduled = store.schedule_rate_limit_retry(
-            task.id,
-            wait_seconds=retry_wait,
-            error=error,
-            buffer_seconds=int(cfg.get("rateLimitBufferSec", 600)),
-        )
-        return {
-            "rate_limited": True,
-            "retry_wait_seconds": retry_wait,
-            "defer_until": scheduled.defer_until,
-        }
-    if task.attempts >= task.max_attempts:
-        store.set_state(task.id, "blocked", error=error)
-    else:
-        store.set_state(task.id, "ready", error=error)
-    return {"rate_limited": False}
-
-
-def run_next_once(store: TaskStore, cfg: dict[str, Any], *, execute: bool = False) -> dict[str, Any]:
-    """Run or prepare exactly one task.
-
-    In the normal deployment, `execute=False` is used by a human/main-AI driven
-    workflow.  `execute=True` is the experimental EXE→ACP direct execution path.
-    """
-    if execute and (store.active_runs() or store.list_tasks(states=["running"])):
-        return {"status": "busy", "message": "別の課題を実行中です"}
-    task = next_task(store)
-    if not task:
-        return {"status": "empty", "message": "実行可能な課題はありません"}
-    if execute and not Path(cfg.get("devinExe", "")).is_file():
-        return {
-            "status": "unavailable",
-            "task": task,
-            "message": f"Devin ACP executable が見つかりません: {cfg.get('devinExe', '')}",
-        }
-    dirty = git_dirty(task.repo)
-    if execute and dirty:
-        store.set_state(task.id, "blocked", error="git worktree が clean ではないため自動実行を停止")
-        store.notify(f"{task.id}: worktree が未コミットのため自動実行できません", task_id=task.id, level="warning")
-        write_notifications_file(store, cfg)
-        return {"status": "blocked", "task": task, "reason": "dirty-worktree"}
-    write_handoff(store, handoff_path(cfg), reason="before-run")
-    run_dir, prompt, handoff = prepare_prompt(
-        task, cfg, conversation=store.task_conversation(task.id)
-    )
-    if not execute:
-        return {"status": "prepared", "task": task, "prompt": prompt, "handoff": handoff, "dirty": dirty}
-
-    try:
-        run_id = store.start_run(task.id)
-    except RuntimeError as exc:
-        return {"status": "busy", "task": task, "message": str(exc)}
-    log_path = run_dir / "acp-events.jsonl"
-    store.update_run(run_id, prompt_path=str(prompt), handoff_path=str(handoff), log_path=str(log_path))
-
-    def event_handler(msg):
-        with log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(msg, ensure_ascii=False, separators=(",", ":")) + "\n")
-        # The ACP reader invokes callbacks on its own thread; use an independent
-        # SQLite connection instead of sharing the main thread's connection.
-        from .store import TaskStore
-        beat_store = TaskStore(store.path)
-        try:
-            beat_store.heartbeat(run_id)
-        finally:
-            beat_store.close()
-
-    permission_questions: list[str] = []
-    client = AcpClient(
-        cfg["devinExe"],
-        permission_handler=permission_handler_factory(
-            cfg, task.repo, on_needs_user=permission_questions.append
-        ),
-        event_handler=event_handler,
-    )
-    stop_heartbeat = threading.Event()
-
-    def heartbeat_loop():
-        from .store import TaskStore
-        while not stop_heartbeat.wait(30):
-            beat_store = TaskStore(store.path)
-            try:
-                beat_store.heartbeat(run_id)
-            finally:
-                beat_store.close()
-
-    heartbeat_thread = threading.Thread(target=heartbeat_loop, daemon=True)
-    try:
-        client.initialize()
-        session_id = client.new_session(task.repo, additional_dirs=["C:/devin"])
-        store.update_run(run_id, session_id=session_id, pid=client.process.pid if client.process else None)
-        heartbeat_thread.start()
-        prompt_text = prompt.read_text(encoding="utf-8")
-        response = client.prompt(session_id, prompt_text)
-        if permission_questions:
-            question = "\n".join(dict.fromkeys(permission_questions))
-            store.finish_run(run_id, "needs_user", summary=question)
-            store.set_state(task.id, "needs_user", user_note=question)
-            store.notify(f"{task.id}: ACP の操作許可が必要です: {question}", task_id=task.id, level="needs_user")
-            write_notifications_file(store, cfg)
-            return {"status": "needs_user", "task": task, "question": question}
-        result = read_result(run_dir)
-        status = str((result or {}).get("status", "")).lower()
-        summary = str((result or {}).get("summary", ""))
-        if status == "success":
-            store.finish_run(run_id, "completed", summary=summary)
-            store.set_state(task.id, "done", summary=summary)
-            return {"status": "done", "task": task, "response": response, "summary": summary}
-        if status == "needs_user":
-            question = str((result or {}).get("user_question") or summary or "ユーザー判断が必要です")
-            store.finish_run(run_id, "needs_user", summary=summary)
-            store.set_state(task.id, "needs_user", user_note=question)
-            store.notify(f"{task.id}: {question}", task_id=task.id, level="needs_user")
-            write_notifications_file(store, cfg)
-            return {"status": "needs_user", "task": task, "question": question}
-        error = summary or "result.json が無いか success/needs_user ではありません"
-        store.finish_run(run_id, "failed", error=error)
-        retry = requeue_task_after_failure(store, cfg, task, error)
-        return {"status": "failed", "task": task, "error": error, "response": response, **retry}
-    except (TimeoutError, AcpError, OSError) as exc:
-        error = str(exc)
-        store.finish_run(run_id, "interrupted", error=error)
-        retry = requeue_task_after_failure(store, cfg, task, error)
-        write_handoff(store, handoff_path(cfg), reason=f"interrupted:{task.id}")
-        return {"status": "interrupted", "task": task, "error": error, "handoff": handoff_path(cfg), **retry}
-    finally:
-        stop_heartbeat.set()
-        client.close()

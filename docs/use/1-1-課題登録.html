@@ -1,27 +1,16 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-1 課題を登録する — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
-  <header class="article-head"><div class="eyebrow">USER GUIDE / 01</div><h1>課題を登録する</h1><p>新しい依頼を、実装できる大きさと明確な完了条件に整理してキューへ追加します。</p></header>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>USER GUIDE</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 01</div><h1>課題を登録する</h1><p>すべての課題は対象 repo の .devin/RESULTS.md に登録します。</p></header>
   <article class="article-body">
-    <h2>1. まず対象を決める</h2>
-    <p>課題には対象リポジトリの絶対パスが必要です。複数 repo にまたがる場合は主たる実装先を設定し、別 repo には関連先を記録します。要件が確定していない場合は無理に ready にせず inbox に入れます。</p>
-    <h2>2. Devin セッション入力を自動登録</h2>
-    <p>Devin user config または対象 repo に lifecycle hook が登録されている場合、Devin へ送った通常の入力は自動でその repo の <code>.devin/RESULTS.md</code> へ <code>origin=user</code> 課題として記録されます。実行を開始した入力は <code>running</code>、既存実行中セッションへの追加入力は同じ課題の会話として記録されます。hook が返す <code>task_id</code> / <code>run_id</code> がある場合は、同じ入力を手動で二重登録しないでください。</p>
-    <pre>python -m task_queue install-user-hooks</pre>
-    <p><code>install-user-hooks</code> は Devin user config へ <code>UserPromptSubmit</code> / <code>Stop</code> / <code>SessionEnd</code> を追加し、全 repo の direct session を対象にします。repo 単位で有効化する場合は <code>install-hooks</code> が <code>.devin/hooks.v1.json</code> へ追加します。いずれも既存 hook は保持します。</p>
-    <h2>3. GUI から登録</h2>
-    <ol><li>Tauri アプリを起動。</li><li>「課題を追加」を押し、タイトル・repo・概要/完了条件を入力。</li><li>登録後、一覧で出所が <code>user</code>、状態が <code>ready</code> または <code>running</code> であることを確認。</li></ol>
-    <h2>4. CLI から登録</h2>
-    <pre>python -m task_queue add "ポータルの読み込みを改善" `
-  --repo C:\devin\kasugai_canvas `
-  --description "現在の挙動と期待する挙動を記載" `
-  --acceptance "更新後に既存プロジェクトも再生できる" `
-  --verification "関連テストと Playwright で確認"</pre>
-    <p>ユーザー入力課題は通常の検証派生課題より先です。緊急と明示した場合だけ <code>--urgent</code> を付けます。優先度の乱用で既存順を壊さないため、通常は指定しません。</p>
-    <div class="callout"><strong>GitHub Issue:</strong> Issue を自動で実行しません。対象 issue に <code>devin-ready</code> ラベルを付け、必要な場合に限り <code>sync-github</code> を実行します。</div>
-    <h2>重複・分割</h2>
-    <p>同じ完了条件を複数課題へ重複登録しないでください。調査・実装・重い統合検証を別々に動かす必要がある場合だけ分割し、依存順を記録します。</p>
+    <h2>登録方法</h2>
+    <p>通常は Devin lifecycle hook がユーザー入力を自動登録します。手動で登録する場合は CLI を使います。</p>
+    <pre>python -m task_queue add "課題名" --repo C:\devin\kasugai_devin --description "詳細"</pre>
+    <h2>登録時のルール</h2>
+    <ol><li>hook の additionalContext に task_id / run_id がある入力は二重登録しない。</li><li>作業中に見つけた課題は現在課題に混ぜず、対象 repo の RESULTS へ <code>--parent-task-id ルート親課題</code> 付きの子課題として登録する。</li><li>既存課題の親子関係だけを修正する場合は <code>attach-task</code> を使う。</li><li>緊急と明示された場合だけ <code>--urgent</code> を付ける。</li></ol>
+    <h2>GitHub Issue</h2>
+    <p><code>devin-ready</code> ラベルの Issue だけを <code>sync-github</code> で RESULTS へ取り込みます。取り込んだ後は通常の queue ルールで処理します。</p>
     <p><a href="1-2-優先順位.html">次へ: 優先順位と状態 →</a></p>
   </article>
 </main></div></body></html>

@@ -1,84 +1,68 @@
 # 全体設計
 
-## 判断の中心はどこか
-
-KASUGAI Devin は **AI を何体も常時並列で動かす仕組みではなく、課題を1件ずつ主 AI に渡す調停器**として設計する。
+KASUGAI Devin は、課題を1件ずつ主 AI の worker session に渡す最小オーケストレーション基盤です。現在の実装は全体フローに必要な部分だけを残し、Tauri GUI、ACP 常時接続、旧 GUI、自動親ローテーション、installer、Task Scheduler 自動登録を削除しています。
 
 ```text
 ユーザー / 検証結果 / 承認済み GitHub Issue
                     |
                     v
-       KASUGAI Devin (RESULTS.md SSOT)
-       - 各 repo の台帳を集約・優先順位計算
-       - 依存・人の判断待ち・試行回数・会話
-       - 課題状態を repo の RESULTS.md へ書戻し
-                    |
-           process-local projection / heartbeat
+       capture-task / lifecycle hook
+       各 repo の .devin/RESULTS.md に登録
                     |
                     v
-  メイン AI オーケストレーター (主役)
-  - run-next-task / run-all-tasks
-  - 作業ルール・対象リポジトリのスキルを適用
-  - 1課題を実装・検証し、状態を返す
+       kasugai-orchestrator
+       - RESULTS を読み、親課題 scope 内の次の1件を選ぶ
+       - 派生課題は同じルート親の子課題に接続する
+       - 同時実行は1件だけ
                     |
-                    +---- needs_user ----> 通知MDに記録
-                    |                          |
-                    |                    後続課題を続行
+                    v
+       run-next-task
+       - claim-next --parent-task-id <root> --launch-worker
+       - 1課題専用 worker session を起動
+                    |
+                    v
+       verify-completion
+       - result / RESULTS / archive / GitHub報告を照合
+                    |
                     v
                  次の課題
 
-必要な場合だけ:
-  KASUGAI Devin (Rust + Tauri v2 + WebView2)
-       -- Tauri IPC --> RESULTS + process-local projection
-       -- optional ACP stdio --> Devin セッション
+補助:
+  watchdog -- heartbeat timeout の run を ready/blocked に戻す
 ```
 
 ## コンポーネントと責務
 
 | コンポーネント | 主な責務 | やらないこと |
 |---|---|---|
-| メイン AI + 課題解決スキル | 実装・検証・成果判定 | 自由裁量で優先順位を入れ替える |
-| Rust + Tauri v2 EXE / WebView2 | RESULTS を集約表示し、課題・状態・会話を対応するファイルへ書戻す | ローカル HTTP ポートを開く、並列で Devin を多数起動する |
-| Python CLI | 既存課題解決スキルとの互換、RESULTS読書き、GitHub Issue staging/result comment、watchdog | 永続task DBを作る |
-| 各 repo の `.devin/RESULTS.md` | 課題・優先属性・状態・会話・試行/run履歴・通知・完了の唯一の正本 | repo 横断の優先順位計算 |
-| SQLite (`:memory:`) | 起動中だけの再構成可能な検索/ソートprojection | 永続化、プロセス間同期、独立した課題台帳 |
-| `repositories.json` | 登録repoと処理許可のアプリ設定 | 課題/実行状態の保存 |
-| `ORCHESTRATION_STATE.md` | コンテキストクリア後に読む作業引継ぎ | RESULTS と競合する課題状態の正本化 |
-| ACP | 必要時に EXE から Devin を呼ぶ接続方式 | 常時接続、判断を自動承認する仕組み |
+| メイン AI + オーケストレーション skill | 優先順位に従って1件ずつ worker へ渡し、結果を監視する | 順位を自由に入れ替える、複数課題を同時実装する |
+| worker session | 1課題だけを調査・実装・検証し、result と RESULTS を更新して finish-run する | 他課題の claim、無関係な変更 |
+| Python CLI | RESULTS 読書き、claim/run/heartbeat/watchdog、GitHub staging/結果報告、lifecycle hook 入口 | 永続課題 DB、GUI、ACP 常時接続 |
+| 各 repo の `.devin/RESULTS.md` | 課題・状態・会話・run/試行・通知・完了の唯一の正本 | 単なるログ置き場 |
+| SQLite `:memory:` | 起動中だけの検索/ソート projection | 永続化、プロセス間同期 |
+| `ORCHESTRATION_STATE.md` | RESULTS から生成する再開用ハンドオフ | 課題状態の正本 |
+
+## 親課題 lineage と scoped claim
+
+- 最初のユーザー入力・GitHub Issue・verification 由来の独立課題は親課題です。
+- 作業中に派生した課題は `add ... --parent-task-id <ルート親課題>` で子課題にします。子から派生した課題も同じルート親へ平たく接続します。
+- `claim-next --parent-task-id <root>` はその親課題 scope 内だけから次の ready 課題を選びます。scope 省略時は子課題がルート親課題の優先順位・作成順を引き継ぎ、同じ scope どうしがまとまって並びます。
+- 親課題は自身の run が完了しても子課題が残る間 `deferred` + `_waiting_for_children` で待機し、全子課題が done/cancelled になった時点で自動的に done になります。
+- `lineage <task_id>` で scope メンバーと未完了子課題を確認できます。
 
 ## 負荷を抑える方針
 
-- 同時実行は初期値 `1`。1件完了・保留・判断待ちにしてから次を選ぶ。
-- ACP はユーザー選択時に限る。既定の `run-one` は prompt 準備まで。
-- GitHub 取得は明示コマンド `sync-github` のみ。大量 polling は行わない。
-- watchdog は run の heartbeat と lock の状態だけを確認し、作業を強制終了しない。
-- 一時停止中・ユーザー判断待ちはキューから外し、別課題を進める。
-- リトライは課題ごとの `max_attempts` まで。同じ失敗を無限再実行しない。
-- システム負荷が高い場合は実行間隔を長くし、候補タスク数の上限を設定する。永続の高頻度ループは採用しない。
+- 同時実行は1件。完了・保留・判断待ちにしてから次を選ぶ。
+- GitHub 取得は明示コマンド `sync-github` のみ。大量 polling はしない。
+- watchdog は heartbeat と状態だけを確認し、process を強制終了しない。
+- needs_user / blocked / deferred は実行候補から外す。
+- rate limit は `defer_until` まで候補から外し、期限後は通常の queue 順で再開する。
 
 ## 正本の優先
 
-1. `<repo>/.devin/RESULTS.md`: 課題の存在・優先属性・標準状態・会話・試行/run履歴・通知・完了/検証記録
-2. `repositories.json`: 登録repoと処理許可のアプリ設定のみ
-3. `ORCHESTRATION_STATE.md`: RESULTS の現在値を参照する再開用ハンドオフ
-4. `USER_NOTIFICATIONS.md`: RESULTS から生成する未読通知ビュー
+1. `<repo>/.devin/RESULTS.md`: 課題・状態・会話・run/試行・通知・完了/検証記録
+2. `repositories.json`: 登録 repo と enabled のみ
+3. `ORCHESTRATION_STATE.md`: RESULTS を参照する再開用ハンドオフ
+4. `USER_NOTIFICATIONS.md`: RESULTS から生成する通知ビュー
 
-EXE は登録した各 repo の RESULTS を集約する唯一の操作画面です。GitHub は外部のIssue/結果台帳に限り、Issue を対象 repo の RESULTS に記録してから skill で処理し、完了後に結果だけを報告します。
-
-SQLite projection はプロセス終了時に破棄され、次回起動時に各 RESULTS から再構成します。長期ログは run ごとのログディレクトリへ置き、RESULTS の `Devin管理:` に参照先と短い要約を記録します。
-
-## 段階的な導入
-
-### Phase 1 (実装済みの基盤)
-
-RESULTS.md を唯一の課題SSOTとする優先順位処理、手動 GitHub 同期、process-local projectionによるclaim/finish/heartbeat、引き継ぎ MD、stale watchdog、ACP v1 クライアント。
-
-### Phase 2 (実運用への定着)
-
-既存のグローバルスキルを統合スキルでラップし、各対象リポジトリで RESULTS.md をキューへ取込。Windows Task Scheduler で監視だけを定期実行し、main AI が課題を処理する。
-
-### Phase 3 (Windows desktop EXE)
-
-状態・優先順位・判断待ちを操作する Rust + Tauri v2 UI と Cargo release build を追加。画面は Windows WebView2。Rust/Python のSQLiteは process-local projectionであり、状態は各 RESULTS から読書きする。Tauri app は TCP listener を起動せず、終了時に管理対象 child process の cleanup を行う。ACP の Tauri UI 接続とインストーラーバンドルは未実装/未検証。
-
-補助 EXE は Devin 本体の内部を改造せず、ユーザー端末に置く Tauri desktop app。
+SQLite projection はプロセス終了時に破棄され、次回起動時に各 RESULTS から再構成します。

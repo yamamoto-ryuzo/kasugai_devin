@@ -1,21 +1,24 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-3 メインAIの運用 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
-  <header class="article-head"><div class="eyebrow">USER GUIDE / 03</div><h1>メイン AI の運用</h1><p>メイン AI が実装・検証の主役。KASUGAI Devin は次の1件と作業状態を受け渡します。</p></header>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>USER GUIDE</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 03</div><h1>メイン AI の運用</h1><p>親セッションは queue を管理し、実作業は1課題専用 worker session が行います。</p></header>
   <article class="article-body">
-    <h2>セッション開始</h2>
-    <ol><li><code>ORCHESTRATION_STATE.md</code> と対象 repo の `AGENTS.md` / `.devin/RESULTS.md` を確認。</li><li><code>python -m task_queue watch</code> で停止 run を確認。</li><li><code>python -m task_queue status</code> で次候補と人の確認待ちを確認。</li><li>既存 <code>run-next-task</code> スキルを使って1件処理。</li></ol>
-    <h2>課題 claim と進捗</h2>
-    <pre>python -m task_queue claim-next
-python -m task_queue heartbeat --run-id R-...</pre>
-    <p><code>claim-next</code> は課題と run ID を確保し、専用 prompt と handoff を書き出します。claim 後、優先順位を再解釈して別の課題に置き換えません。heartbeat は長い作業中に状態を更新するため、20分を超える無出力区間を避けます。</p>
-    <h2>課題完了</h2>
-    <ol><li>対象 repo の規約に従って実装と必要なテストを行う。</li><li>worker の変更・テスト結果を親 AI が spot check。</li><li>対象 repo の `.devin/RESULTS.md` に検証結果を記録。</li><li><code>finish-run</code> で queue の run を完了。</li></ol>
-    <pre>python -m task_queue finish-run R-... --status completed --summary "修正とテスト完了"</pre>
-    <h2>連続処理</h2>
-    <p>「全件」依頼では <code>run-all-tasks</code> を使いますが、1件ずつ逐次処理します。ユーザー判断待ち・blocked は飛ばし、実行可能な次課題へ進みます。既定の同時実行数は1です。</p>
-    <div class="callout"><strong>無限ループ防止:</strong> 失敗は最大2回まで。同じ失敗が続いたら blocked として原因を記録します。完全なログは run フォルダへ置き、メイン AI の会話に全文を持ち込みません。</div>
+    <h2>開始</h2>
+    <pre>python -m task_queue watch
+python -m task_queue status
+python -m task_queue next</pre>
+    <h2>1件の処理</h2>
+    <pre>python -m task_queue next
+python -m task_queue claim-next --parent-task-id ROOT_TASK_ID --launch-worker</pre>
+    <p>このコマンドは親課題 scope 内の1件を原子的に claim し、その課題だけを処理する専用 Devin worker session を起動します。親セッションは実作業を抱え込まず、状態を監視します。派生課題は <code>--parent-task-id</code> 付きで子課題にし、親は全子課題完了時に自動で done になります。</p>
+    <h2>worker の完了</h2>
+    <pre>python -m task_queue completion-check R-...
+python -m task_queue finish-run R-... --status completed --summary "修正とテスト完了"</pre>
+    <p>result JSON の <code>status=success</code>、<code>summary</code>、<code>verification</code> がそろわない限り completed にはできません。</p>
+    <h2>heartbeat</h2>
+    <pre>python -m task_queue heartbeat --run-id R-...</pre>
+    <p>長時間作業では節目ごとに heartbeat を更新します。</p>
     <p><a href="1-4-判断待ち.html">次へ: 判断待ち・通知 →</a></p>
   </article>
 </main></div></body></html>

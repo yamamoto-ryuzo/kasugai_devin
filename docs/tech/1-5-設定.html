@@ -1,37 +1,20 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-5 設定・CLI — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>技術資料</span></div>
-  <header class="article-head"><div class="eyebrow">TECH / 05</div><h1>設定・CLI</h1><p>ローカル設定は共有ファイルに秘密情報を含めず、queue state はプロジェクト外へ置きます。</p></header>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>TECH</span></div>
+  <header class="article-head"><div class="eyebrow">TECH / 05</div><h1>設定・CLI</h1><p>最小構成に必要な設定とコマンドだけを残しています。</p></header>
   <article class="article-body">
-    <h2>設定作成</h2>
-    <pre>python -m task_queue init-config C:\devin\.devin\kasugai-devin.config.json
-python -m task_queue --help</pre>
-    <h2>主なコマンド</h2>
-    <div class="table-wrap"><table><thead><tr><th>コマンド</th><th>作用</th></tr></thead><tbody>
-      <tr><td><code>status</code> / <code>next</code></td><td>現在の件数と次の候補</td></tr>
-      <tr><td><code>claim-next</code></td><td>main AI 用に1件を確保</td></tr>
-      <tr><td><code>heartbeat</code></td><td>run と handoff timestamp を更新</td></tr>
-      <tr><td><code>finish-run</code></td><td>run の終端と task state を反映</td></tr>
-      <tr><td><code>watch</code></td><td>heartbeat timeout を検査して stale run を回復</td></tr>
-      <tr><td><code>resume-due</code></td><td>期限が来た rate-limit 再開候補だけを確認/実行</td></tr>
-      <tr><td><code>install-auto-resume</code></td><td>Windows Task Scheduler に自動再開確認を登録</td></tr>
-      <tr><td><code>import-results</code></td><td>repo RESULTS の未完了課題を取込</td></tr>
-      <tr><td><code>install-user-hooks</code></td><td>Devin user config へ lifecycle hook を冪等登録し、全 repo で有効化</td></tr>
-      <tr><td><code>install-hooks</code></td><td>対象 repo の `.devin/hooks.v1.json` へ Devin lifecycle hook を冪等登録</td></tr>
-<tr><td>Tauri RESULTS 取込</td><td>画面から `.devin/RESULTS.md` を読み、プロセス内projectionを再構成。起動時と5秒ごとの自動同期でも実行</td></tr>
-      <tr><td>Tauri 通知</td><td>未読通知を表示し、確認後に既読化</td></tr>
-    </tbody></table></div>
-    <h2>State directory</h2>
-<p>既定 `C:\devin\.devin\task-queue`。`KASUGAI_DEVIN_STATE_DIR` で登録repo設定とhandoff/runログのディレクトリを変更できます。課題データは各repoのRESULTSに保存し、queue.sqlite3 は使いません。`repositories.json` は登録repoと処理許可の設定です。</p>
-    <h2>DEV mode / 単一起動</h2>
-    <p>debug build (`cargo run`)、`KASUGAI_DEVIN_MODE=dev`、または `--dev` で DEV mode になります。通常版と同じ named mutex を用いるため別ポートは不要です。DEV は通常版を正常終了して引き継げますが、通常版は稼働中の DEV を置き換えません。</p>
-    <h2>rate limit 自動再開</h2>
-    <p><code>rateLimitBufferSec</code> は提供者指定の待機時間に加える予備秒数で、既定は600秒です。<code>finish-run ... --retry-after-seconds N</code> で待機秒数を明示できます。自動登録は <code>install-auto-resume --interval 5</code>、登録前確認は <code>--print-only</code>、生成物は stateDir の <code>auto-resume.cmd</code> / <code>auto-resume.log</code> です。</p>
-    <h2>定期監視</h2>
-    <p>`watch-loop --interval 60` は監視専用です。Windows Task Scheduler の起動アクションに `scripts\watchdog.cmd` を指定できます。アプリ全体を auto-run する設定ではなく、監視プロセスが停止した場合の再起動も Task Scheduler 側で設定します。</p>
-    <p>設定詳細: <a href="../configuration.md">configuration.md</a></p>
-    <h2>ポートと終了</h2>
-    <p>Tauri のアプリ画面は WebView2 + Tauri IPC で動き、HTTP listener は開きません。終了時に kill する待受 port が無い設計です。将来 EXE が ACP などの子 process を起動する場合は、管理下の子だけを exit hook で終了します。外部の無関係なプロセスをポート番号から強制終了しません。</p>
+    <h2>config</h2>
+    <pre>{
+  "stateDir": "C:/devin/.devin/task-queue",
+  "devinExe": "C:/path/to/devin.exe",
+  "heartbeatTimeoutSec": 1200,
+  "rateLimitBufferSec": 600,
+  "repos": {}
+}</pre>
+    <h2>主な CLI</h2>
+    <table><tr><td><code>add</code></td><td>課題登録</td></tr><tr><td><code>status</code> / <code>next</code></td><td>状態確認</td></tr><tr><td><code>claim-next --parent-task-id ROOT --launch-worker</code></td><td>親課題 scope 内の1件確保して worker 起動</td></tr><tr><td><code>completion-check</code> / <code>finish-run</code></td><td>完了検証と run 終了</td></tr><tr><td><code>heartbeat</code> / <code>watch</code></td><td>生存記録と stale 整理</td></tr><tr><td><code>sync-github</code> / <code>report-github-result</code></td><td>GitHub 取込と完了報告+Issue close</td></tr></table>
+    <h2>削除した CLI</h2>
+    <p><code>run-one</code>、<code>prepare-next</code>、<code>resume-due</code>、<code>install-auto-resume</code>、<code>rotate-parent</code>、GUI 起動コマンドは削除済みです。</p>
   </article>
 </main></div></body></html>

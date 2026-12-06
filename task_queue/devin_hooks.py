@@ -9,13 +9,71 @@ import re
 import sys
 from typing import Any, TextIO
 
-from .config import handoff_path
+from .cli_command import hook_entry_path, launcher_command
+from .config import handoff_path, state_dir
 from .handoff import write_handoff
-from .models import Task
+from .models import Task, lineage_root_id, utcnow
 from .results_io import import_results
 from .store import TaskStore
+from .worker_control import parse_task_worker_control_prompt
 
 MAX_PROMPT_STORE_CHARS = 8000
+
+
+def _record_task_worker_control_prompt(
+    store: TaskStore,
+    cfg: dict[str, Any],
+    payload: dict[str, Any],
+    control: dict[str, str],
+) -> None:
+    """Bind a dedicated worker session to its pre-claimed run.
+
+    The initial `--prompt-file` submission is a control prompt, not a new user
+    task.  Recording the session id lets Stop/SessionEnd hooks and heartbeat
+    recovery treat the worker as the owner of exactly that run.
+    """
+    session_id = str(payload.get("session_id") or "")
+    prompt_id = str(payload.get("prompt_id") or "")
+    run_id = control["run_id"]
+    task_id = control["task_id"]
+    status = "missing-run"
+    row = store.find_run(run_id)
+    if row and row["task_id"] == task_id and row["status"] == "running":
+        store.update_run(run_id, session_id=session_id)
+        store.heartbeat(run_id)
+        task = store.get(task_id)
+        if task:
+            hook = task.metadata.get("_devin_hook", {})
+            if not isinstance(hook, dict):
+                hook = {}
+            hook.update({
+                "session_id": session_id,
+                "prompt_id": prompt_id,
+                "event": "TaskWorkerControl",
+                "task_worker": True,
+            })
+            task.metadata["_devin_hook"] = hook
+            store._persist_task(task)
+        status = "bound"
+        write_handoff(store, handoff_path(cfg), reason=f"task-worker-bound:{task_id}")
+    elif row:
+        status = "run-mismatch-or-closed"
+    try:
+        path = state_dir(cfg) / "task-worker-events.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        audit = {
+            "at": utcnow(),
+            "session_id": session_id,
+            "prompt_id": prompt_id,
+            "task_id": task_id,
+            "run_id": run_id,
+            "status": status,
+        }
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(audit, ensure_ascii=False, separators=(",", ":")) + chr(10))
+    except OSError:
+        # Hook admission must never fail because an audit append failed.
+        pass
 
 
 def compact_print(data: dict[str, Any]) -> None:
@@ -29,18 +87,6 @@ def read_hook_payload(stream: TextIO | None = None) -> dict[str, Any]:
         return {}
     data = json.loads(raw)
     return data if isinstance(data, dict) else {}
-
-
-def hook_entry_path() -> Path:
-    return Path(__file__).resolve().with_name("hook_entry.py")
-
-
-def launcher_command(cfg: dict[str, Any] | None = None) -> str:
-    command = f'"{sys.executable}" "{hook_entry_path()}"'
-    config_path = str((cfg or {}).get("configPath", ""))
-    if config_path:
-        command += f' --config "{config_path}"'
-    return command
 
 
 def _normalize_repo(repo: str) -> str:
@@ -142,7 +188,11 @@ def _hook_context(status: str, task: Task, run_id: str, cfg: dict[str, Any]) -> 
         '--error "ブロッカーを記入"'
     )
     heartbeat = f"{launcher} heartbeat --run-id {run_id}"
-    add_new = f'{launcher} add "新規課題タイトル" --repo "{task.repo}" --description "詳細" --origin verification --severity major'
+    root_id = lineage_root_id(task)
+    add_new = (
+        f'{launcher} add "新規課題タイトル" --repo "{task.repo}" --description "詳細" '
+        f'--origin verification --severity major --parent-task-id {root_id}'
+    )
     state_text = {
         "running": "running（実行中）",
         "attached": "running（既存実行中課題へ追加入力として記録）",
@@ -183,8 +233,27 @@ def _hook_response(event: str, context: str, result: dict[str, Any]) -> dict[str
     }
 
 
+
+def _waiting_task_context(task: Task, cfg: dict[str, Any]) -> str:
+    launcher = launcher_command(cfg)
+    return "\n".join([
+        "KASUGAI Devin lifecycle hook がこの入力を既存課題への返信として記録しました。",
+        f"- repo: {task.repo}",
+        f"- task_id: {task.id}",
+        f"- state: {task.state}",
+        "重複して別課題として登録しないでください。",
+        "この課題を続ける場合は、最初に次を実行して新しい run_id を取得してください:",
+        f"  {launcher} resume-task {task.id}",
+        "返された run_id で heartbeat/finish-run を行い、他の課題は処理しないでください。",
+        "別の run が実行中で busy と返った場合は中断せず、実行中 run の完了を待ってください。",
+    ])
+
 def capture_user_prompt(store: TaskStore, cfg: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     prompt = str(payload.get("prompt") or "").strip()
+    worker_control = parse_task_worker_control_prompt(prompt)
+    if worker_control is not None:
+        _record_task_worker_control_prompt(store, cfg, payload, worker_control)
+        return {}
     if not prompt or prompt.startswith("/"):
         return {}
 
@@ -228,7 +297,7 @@ def capture_user_prompt(store: TaskStore, cfg: dict[str, Any], payload: dict[str
         waiting_task = _record_session_prompt(store, waiting_task, session_id, prompt_id, prompt, payload)
         write_handoff(store, handoff_path(cfg), reason=f"devin-hook-prompt-waiting-attached:{waiting_task.id}")
         result = {"status": "queued-attached", "task_id": waiting_task.id, "run_id": "", "repo": waiting_task.repo}
-        return _hook_response("UserPromptSubmit", _hook_context("queued", waiting_task, "", cfg), result)
+        return _hook_response("UserPromptSubmit", _waiting_task_context(waiting_task, cfg), result)
 
     task_id = _prompt_task_id(repo, session_id, prompt_id, prompt)
     task = store.get(task_id)

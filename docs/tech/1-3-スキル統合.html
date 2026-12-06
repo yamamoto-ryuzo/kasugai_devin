@@ -1,20 +1,17 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-3 スキル統合 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>技術資料</span></div>
-  <header class="article-head"><div class="eyebrow">TECH / 03</div><h1>課題解決スキルの統合</h1><p>既存 skill の調査・実装・検証ノウハウを維持し、queue を前後に挟みます。</p></header>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-3 スキルの統合 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>TECH</span></div>
+  <header class="article-head"><div class="eyebrow">TECH / 03</div><h1>スキルの統合</h1><p>4つの skill が全体フローを分担します。</p></header>
   <article class="article-body">
-    <h2>skill のレイヤー</h2>
-    <ol><li><code>capture-task</code>: user request を明確な課題にし、user source として登録。</li><li><code>kasugai-orchestrator</code>: 状態確認、claim、監視、handoff。</li><li><code>run-next-task</code>: 1課題を独立コンテキストで解く。</li><li>対象 repo の専門スキル: engine/QML/機能固有の検証方法。</li><li><code>verify-completion</code>: テストと RESULTS/queue を照合。</li><li><code>run-all-tasks</code>: 上記を逐次反復し、人の確認待ちは後回し。</li></ol>
-    <h2>全スキルを毎回起動しない</h2>
-    <p>対象ファイル・AGENTS の必須検証ルール・skill trigger から必要な skill だけ発動します。大きな全体監査では Canvas の `canvas-verify` のような統合スキルを使います。長い corpus/Playwright/QGIS 実機検証を同時に走らせず、軽量チェックを先に実施します。</p>
-    <h2>RESULTS と queue</h2>
-<p>repo ごとの `.devin/RESULTS.md` が課題・状態・会話・run/試行・通知・完了の唯一の正本です。SQLite はプロセス内の再構成可能な一時projection、`ORCHESTRATION_STATE.md` は新しいメイン AI session 用の補助要約です。EXE は複数repoのRESULTSを一画面へ集約し、既存skillが実行します。</p>
-    <h2>Devin lifecycle hook</h2>
-    <p><code>install-user-hooks</code> が Devin user config に登録する <code>UserPromptSubmit</code> hook は stdin の <code>session_id</code> / <code>prompt_id</code> / <code>prompt</code> を使い、通常入力を RESULTS 課題として冪等に登録します。repo 単位では <code>install-hooks</code> も使えます。同じ session に実行中 run があれば新課題を作らず、追加入力をその課題の会話として記録します。別 run 実行中の新規入力は <code>ready</code> として待機し、同じ session の追加入力は待機課題へ記録します。</p>
-    <p><code>Stop</code> hook は session の run が RESULTS 上 running のままなら停止を block し、<code>finish-run</code> コマンドを返します。<code>SessionEnd</code> hook は未終了 run を interrupted として閉じ、attempts が残る課題を ready に戻します。これにより direct interactive session も queue/worker 実行と同じ台帳へ載せます。</p>
-    <h2>統合スキルの正本</h2>
-    <p>この repo の `.devin/skills/` に integration 版を置きます。既存のグローバル skill は直接上書きしません。専門 skill は対象プロジェクトの最新本文を読み、コピーして陳腐化させない方針です。</p>
-    <p>詳細: <a href="../skills-integration.md">skills-integration.md</a></p>
+    <h2>分担</h2>
+    <table><tr><th>skill</th><th>役割</th></tr><tr><td>capture-task</td><td>課題を RESULTS に登録</td></tr><tr><td>kasugai-orchestrator</td><td>queue 状態と継続判断</td></tr><tr><td>run-next-task</td><td>1課題専用 worker session 起動</td></tr><tr><td>verify-completion</td><td>完了検証・archive・GitHub報告</td></tr></table>
+    <h2>worker 起動</h2>
+    <pre>python -m task_queue next
+python -m task_queue claim-next --parent-task-id ROOT_TASK_ID --launch-worker</pre>
+    <p>worker は prompt の1課題だけを処理し、result JSON/MD と RESULTS を更新して自分で finish-run します。親は実作業を抱え込みません。派生課題は同じルート親の子課題として登録します。</p>
+    <h2>コンテキスト不足</h2>
+    <pre>python -m task_queue handoff --reason context-rotation</pre>
+    <p>自動親ローテーションは削除済みです。課題境界で run を閉じ、handoff から新しい親セッションへ手動再開します。</p>
   </article>
 </main></div></body></html>

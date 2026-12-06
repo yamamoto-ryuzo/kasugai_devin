@@ -13,6 +13,7 @@ triggers:
 4. 緊急を明示された場合のみ `--urgent` を付ける。
 5. 対象 repo が曖昧なら安全な範囲で特定し、どうしても特定不能なら `inbox` に保存して確認を頼む。
 6. `python -m task_queue add ... --repo <path> --description ... --acceptance ... --verification ...` は対象 RESULTS を直接更新する。SQLite が有効な場合も起動中だけの再構成可能な一時projectionで、課題状態は永続化しない。
-7. `python -m task_queue import-results <repo>/.devin/RESULTS.md --repo <path>` と `handoff --reason new-user-task` で projection/handoff を更新する。
-8. Devin user config で hook が未設定なら `python -m task_queue install-user-hooks` を実行し、全 repo の次回入力から自動登録する。repo 単位でだけ有効化する場合は `python -m task_queue install-hooks <repo>` を使う。
-9. 直ちに解決の依頼があれば `kasugai-orchestrator` / `run-next-task` へ進む。
+7. 既存課題の完結に必要な派生課題・回帰は独立親課題にせず、`--parent-task-id <ルート親課題>` を付けて同じ親課題 scope の子課題として登録する。子から派生した課題も同じルート親へ接続する。既存課題の接続漏れは `attach-task` で修正する。
+8. `python -m task_queue import-results <repo>/.devin/RESULTS.md --repo <path>` と `handoff --reason new-user-task` で projection/handoff を更新する。
+9. Devin user config で hook が未設定なら `python -m task_queue install-user-hooks` を実行し、全 repo の次回入力から自動登録する。repo 単位でだけ有効化する場合は `python -m task_queue install-hooks <repo>` を使う。
+10. 直ちに解決の依頼があれば `kasugai-orchestrator` / `run-next-task` へ進む。

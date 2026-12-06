@@ -12,9 +12,7 @@
         { href: "use/1-2-優先順位.html", text: "1-2 優先順位と状態" },
         { href: "use/1-3-メインAI運用.html", text: "1-3 メインAIの運用" },
         { href: "use/1-4-判断待ち.html", text: "1-4 判断待ち・通知" },
-        { href: "use/1-5-引き継ぎ.html", text: "1-5 停止後の再開" },
-        { href: "use/1-6-GUIとACP.html", text: "1-6 GUI / EXE / ACP" },
-        { href: "use/1-7-自動再開.html", text: "1-7 利用上限後の自動再開" }
+        { href: "use/1-5-引き継ぎ.html", text: "1-5 停止後の再開" }
       ]
     },
     {
@@ -23,7 +21,6 @@
         { href: "tech/1-1-システム構成.html", text: "1-1 システム構成" },
         { href: "tech/1-2-キュー仕様.html", text: "1-2 キューと優先順位" },
         { href: "tech/1-3-スキル統合.html", text: "1-3 スキルの統合" },
-        { href: "tech/1-4-ACP接続.html", text: "1-4 ACP接続と安全性" },
         { href: "tech/1-5-設定.html", text: "1-5 設定・CLI" }
       ]
     }

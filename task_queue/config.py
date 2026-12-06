@@ -16,15 +16,8 @@ DEFAULT_CONFIG_PATHS = [
 DEFAULTS: dict[str, Any] = {
     "stateDir": os.environ.get("KASUGAI_DEVIN_STATE_DIR", "C:/devin/.devin/task-queue"),
     "devinExe": r"C:\Users\ryu.RYU-NOTE\AppData\Local\Programs\Devin\resources\app\extensions\windsurf\devin\bin\devin.exe",
-    "maxConcurrentTasks": 1,
     "heartbeatTimeoutSec": 1200,
-    "cooldownSec": 30,
-    "maxTasksPerRun": 5,
-    "quietHours": [],
-    "autoAllowCommands": [
-        "git status", "git diff", "git log", "python -m unittest", "python -m pytest",
-        "npm test", "npm run test", "cargo test", "cargo check"
-    ],
+    "rateLimitBufferSec": 600,
     "repos": {},
 }
 

@@ -119,6 +119,46 @@ class Task:
         }
 
 
+def lineage_metadata(task: Task) -> dict[str, Any]:
+    """Return normalized parent/root metadata for a task.
+
+    KASUGAI uses a flat lineage: tasks derived from another child are attached
+    to the same root parent, so `parent_id` and `root_id` are normally the
+    same for every child.  Missing metadata means the task itself is a root.
+    """
+    raw = task.metadata.get("_lineage", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    parent_id = str(raw.get("parent_id") or "")
+    root_id = str(raw.get("root_id") or parent_id or task.id)
+    try:
+        depth = int(raw.get("depth", 1 if parent_id else 0))
+    except (TypeError, ValueError):
+        depth = 1 if parent_id else 0
+    return {"parent_id": parent_id, "root_id": root_id, "depth": depth}
+
+
+def set_lineage_metadata(task: Task, root_id: str) -> None:
+    """Attach `task` as a direct child of the root parent `root_id`."""
+    if not root_id:
+        raise ValueError("lineage root_id must not be empty")
+    if task.id == root_id:
+        raise ValueError("a task cannot be its own parent")
+    task.metadata["_lineage"] = {"parent_id": root_id, "root_id": root_id, "depth": 1}
+
+
+def lineage_root_id(task: Task) -> str:
+    return str(lineage_metadata(task)["root_id"] or task.id)
+
+
+def lineage_parent_id(task: Task) -> str:
+    return str(lineage_metadata(task)["parent_id"] or "")
+
+
+def is_lineage_member(task: Task, root_id: str) -> bool:
+    return bool(root_id) and (task.id == root_id or lineage_root_id(task) == root_id)
+
+
 def priority_rank(task: Task) -> int:
     """Lower value means earlier execution.
 

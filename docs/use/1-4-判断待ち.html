@@ -1,23 +1,16 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-4 判断待ち・通知 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
-  <header class="article-head"><div class="eyebrow">USER GUIDE / 04</div><h1>判断待ち・通知</h1><p>確認が必要な課題は止めずに保留し、質問が解決するまで他の実行可能課題を処理します。</p></header>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>USER GUIDE</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 04</div><h1>判断待ちと通知</h1><p>確認が必要な課題は needs_user に退避し、ほかの課題を止めません。</p></header>
   <article class="article-body">
-    <h2>経緯を確認してチャットで回答</h2>
-    <ol><li>左ナビの「確認待ち」から「判断待ちの課題」を選び、対象課題を展開します。</li><li>課題の詳細、確認待ちメモ、システム通知、この画面から保存した返信を確認します。</li><li>「チャットに送信」は返信だけを追記し、課題を判断待ちのままにします。</li><li>「回答して課題を再開」は返信を保存して ready に戻します。次のメイン AI 実行時に返信履歴も渡されます。</li></ol>
-    <div class="callout"><strong>履歴について:</strong> この画面より前に別の場所で行われた会話全文は保存されていません。既存の課題詳細・確認メモ・通知を経緯として表示し、ここからの返信を永続的な会話履歴として保存します。</div>
-    <h2>判断待ちにする条件</h2>
-    <ul><li>受け入れ条件が複数解釈でき、実装選択で結果が変わる。</li><li>ACP の操作許可を人が判断する必要がある。</li><li>実データ・認証・外部アカウントなど、AI が安全に補えない情報が不足。</li><li>push / release / deploy / 破壊的操作など、ユーザー承認が必要。</li></ul>
-    <h2>質問の書き方</h2>
-    <p>質問、最低2つの選択肢、各選択の影響、推奨案 (あれば) を記録します。質問を曖昧な「どうしますか」で終わらせず、ユーザーが短く回答できる形にします。</p>
-    <pre>python -m task_queue needs-user TASK-ID `
-  --note "A: 既存形式を維持 / B: 新形式へ移行。Bは旧データ更新が必要。推奨: A"</pre>
-    <h2>通知を見る・回答後に再開</h2>
-    <pre>python -m task_queue notifications
-python -m task_queue ready TASK-ID --note "ユーザー回答: A"</pre>
-<p>初期版の通知先はローカル GUI と `USER_NOTIFICATIONS.md` です。メールや Teams への自動送信はしません。通知・回答履歴・状態は対象 repo の `.devin/RESULTS.md` に保存し、回答後は `状況: ready` を記録して再開します。</p>
-    <div class="callout"><strong>処理は継続:</strong> needs_user に移した課題は次候補から除外されます。キューにほかの ready 課題があれば main AI はそちらへ進めます。</div>
+    <h2>判断待ちにする</h2>
+    <pre>python -m task_queue finish-run R-... --status needs_user --note "確認したい内容"</pre>
+    <p>通知は <code>USER_NOTIFICATIONS.md</code> に集約され、課題は自動候補から外れます。</p>
+    <h2>返信後の再開</h2>
+    <pre>python -m task_queue resume-task TASK-ID
+python -m task_queue resume-task TASK-ID --launch-worker</pre>
+    <p>resume は新しい run_id を発行します。古い run_id は使わないでください。</p>
     <p><a href="1-5-引き継ぎ.html">次へ: 停止後の再開 →</a></p>
   </article>
 </main></div></body></html>

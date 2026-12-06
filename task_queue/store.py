@@ -12,7 +12,7 @@ import time
 import uuid
 import json
 
-from .models import Task, utcnow
+from .models import Task, is_lineage_member, lineage_root_id, set_lineage_metadata, utcnow
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -94,6 +94,11 @@ INSERT OR IGNORE INTO repositories(repo,enabled)
 SELECT DISTINCT repo,1 FROM tasks WHERE repo!='';
 """
 
+def _run_freshness(entry: dict) -> str:
+    """Latest timestamp of a run record; ISO strings compare lexicographically."""
+    return max(str(entry.get(key) or "") for key in ("finished_at", "heartbeat_at", "started_at"))
+
+
 COLUMNS = [
     "id", "title", "repo", "description", "origin", "severity", "state",
     "priority", "execution_mode", "depends_on", "required_resources",
@@ -116,6 +121,71 @@ class TaskStore:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         self._load_repository_registry()
+        self._restore_run_journal()
+
+    def _journal_dir(self) -> Path:
+        return self.path.parent / "runs" / "journal"
+
+    def _write_run_journal(self, run_id: str) -> None:
+        """Mirror one run row into a small per-run JSON file.
+
+        RESULTS.md is the task ledger, but worker agents editing it can
+        accidentally drop the machine-readable `_runs` metadata.  The journal
+        is outside the repo and survives such edits, so finish-run can be
+        resolved even when the RESULTS run metadata was wiped.
+        """
+        row = self.conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if not row:
+            return
+        try:
+            journal = self._journal_dir()
+            journal.mkdir(parents=True, exist_ok=True)
+            temporary = journal / f"{run_id}.tmp"
+            temporary.write_text(
+                json.dumps(dict(row), ensure_ascii=False, default=str), encoding="utf-8"
+            )
+            temporary.replace(journal / f"{run_id}.json")
+        except OSError:
+            # The journal is a recovery aid; never break queue operations over it.
+            pass
+
+    def _restore_run_journal(self) -> None:
+        """Rebuild run rows from the journal for entries missing after import.
+
+        Journal files are written on every run update, so they are at least as
+        fresh as the `_runs` metadata mirrored into RESULTS.md.
+        """
+        journal = self._journal_dir()
+        if not journal.is_dir():
+            return
+        for path in sorted(journal.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            run_id = str(data.get("run_id") or path.stem)
+            task_id = str(data.get("task_id") or "")
+            if not run_id or not task_id or not self.get(task_id):
+                continue
+            existing = self.find_run(run_id)
+            if existing and _run_freshness(dict(existing)) >= _run_freshness(data):
+                continue
+            self.conn.execute(
+                """INSERT OR REPLACE INTO runs(
+                     run_id,task_id,attempt,status,started_at,finished_at,heartbeat_at,
+                     session_id,pid,log_path,prompt_path,handoff_path,result_path,summary,error
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    run_id, task_id, data.get("attempt", 0), data.get("status", "running"),
+                    data.get("started_at", ""), data.get("finished_at", ""),
+                    data.get("heartbeat_at", ""), data.get("session_id", ""),
+                    data.get("pid"), data.get("log_path", ""), data.get("prompt_path", ""),
+                    data.get("handoff_path", ""), data.get("result_path", ""),
+                    data.get("summary", ""), data.get("error", ""),
+                ),
+            )
 
     def _load_repository_registry(self) -> None:
         if not self.path.exists():
@@ -138,10 +208,14 @@ class TaskStore:
             for task in parse_results_md(Path(repo) / ".devin" / "RESULTS.md", repo):
                 self._cache_task(task)
                 self._restore_runtime(task)
+        self.reconcile_lineages()
 
     def _restore_runtime(self, task: Task) -> None:
         for run in task.metadata.get("_runs", []):
             if not isinstance(run, dict) or not run.get("run_id"):
+                continue
+            existing = self.find_run(str(run["run_id"]))
+            if existing and _run_freshness(dict(existing)) >= _run_freshness(run):
                 continue
             self.conn.execute(
                 """INSERT OR REPLACE INTO runs(
@@ -251,7 +325,10 @@ class TaskStore:
         sync_task_to_results(task, state=task.state)
         cached = self._cache_task(task)
         self._restore_runtime(cached)
-        return cached
+        root_id = lineage_root_id(cached)
+        if self.get(root_id):
+            self.reconcile_lineage(root_id)
+        return self.get(cached.id) or cached
 
     def add_task(self, **kwargs) -> Task:
         task = Task(id=kwargs.pop("id", None) or f"T-{uuid.uuid4().hex[:10]}", **kwargs)
@@ -282,6 +359,121 @@ class TaskStore:
             sql += " WHERE " + " AND ".join(where)
         rows = self.conn.execute(sql, args).fetchall()
         return [Task.from_row(r) for r in rows]
+
+    def resolve_lineage_root_id(self, task_id: str) -> str:
+        task = self.get(task_id)
+        if not task:
+            raise KeyError(task_id)
+        return lineage_root_id(task)
+
+    def lineage_members(self, root_id: str) -> list[Task]:
+        return [task for task in self.list_tasks() if is_lineage_member(task, root_id)]
+
+    def incomplete_lineage_children(self, root_id: str) -> list[Task]:
+        return [
+            task for task in self.lineage_members(root_id)
+            if task.id != root_id and task.state not in {"done", "cancelled"}
+        ]
+
+    def attach_child_lineage(self, task: Task, parent_ref: str) -> Task:
+        """Attach a new or existing task as a direct child of the referenced root.
+
+        `parent_ref` may be the root or any member of that lineage.  Child tasks
+        are deliberately flattened onto the root parent because a task derived
+        from another child still belongs to the original user request.
+        """
+        root_id = self.resolve_lineage_root_id(parent_ref)
+        set_lineage_metadata(task, root_id)
+        return task
+
+    def attach_existing_child(self, task_id: str, parent_ref: str) -> Task:
+        task = self.get(task_id)
+        if not task:
+            raise KeyError(task_id)
+        root_id = self.resolve_lineage_root_id(parent_ref)
+        current_root = lineage_root_id(task)
+        if current_root != task.id and current_root != root_id:
+            raise ValueError(f"task already belongs to another parent scope: {current_root}")
+        set_lineage_metadata(task, root_id)
+        self._persist_task(task)
+        self.reconcile_lineage(root_id)
+        if current_root != root_id:
+            self.reconcile_lineage(current_root)
+        return self.get(task_id) or task
+
+    @staticmethod
+    def _own_work_completed(task: Task) -> bool:
+        if task.metadata.get("_own_completed"):
+            return True
+        if task.state in {"done", "cancelled"}:
+            return True
+        return any(
+            isinstance(run, dict) and run.get("status") == "completed"
+            for run in task.metadata.get("_runs", [])
+        )
+
+    def reconcile_lineage(self, root_id: str) -> bool:
+        """Enforce the root completion invariant for one parent scope.
+
+        A root may finish its own run while children are still open; it then
+        waits in `deferred` with `_waiting_for_children`.  Once every child is
+        done/cancelled, the root is moved to done automatically.  Adding an
+        incomplete child below an already-done root reopens that root into the
+        same waiting state instead of violating the invariant.
+        """
+        root = self.get(root_id)
+        if not root or root.state in {"running", "cancelled"}:
+            return False
+        incomplete = self.incomplete_lineage_children(root_id)
+        changed = False
+        if incomplete:
+            if root.state == "done" or (root.state != "deferred" and self._own_work_completed(root)):
+                root.state = "deferred"
+                root.metadata["_waiting_for_children"] = True
+                if self._own_work_completed(root):
+                    root.metadata["_own_completed"] = True
+                self._persist_task(root, state="deferred")
+                changed = True
+            return changed
+        if (
+            root.state == "deferred"
+            and root.metadata.get("_waiting_for_children")
+            and self._own_work_completed(root)
+        ):
+            root.state = "done"
+            root.metadata.pop("_waiting_for_children", None)
+            self._persist_task(root, state="done")
+            changed = True
+        return changed
+
+    def reconcile_lineages(self) -> None:
+        roots = {lineage_root_id(task) for task in self.list_tasks()}
+        for root_id in sorted(roots):
+            self.reconcile_lineage(root_id)
+
+    def complete_lineage_task(self, task_id: str, *, summary: str = "") -> str:
+        """Mark one run's task complete and propagate root completion.
+
+        Returns the state written for `task_id`: `done` normally, or `deferred`
+        when a root finished its own work but still has incomplete children.
+        """
+        task = self.get(task_id)
+        if not task:
+            raise KeyError(task_id)
+        root_id = lineage_root_id(task)
+        task.metadata["_own_completed"] = True
+        if summary:
+            task.metadata["_summary"] = summary
+        if task.id == root_id and self.incomplete_lineage_children(root_id):
+            task.state = "deferred"
+            task.metadata["_waiting_for_children"] = True
+            self._persist_task(task, state="deferred")
+            return "deferred"
+        task.state = "done"
+        task.metadata.pop("_waiting_for_children", None)
+        self._persist_task(task, state="done")
+        self.reconcile_lineage(root_id)
+        return "done"
 
     def register_repository(self, repo: str) -> str:
         repo = repo.strip().replace("/", "\\").rstrip("\\")
@@ -360,6 +552,11 @@ class TaskStore:
             raise KeyError(task_id)
         if task.state == "running" and self.run_for_task(task_id):
             raise RuntimeError("cannot change a task while its run is active")
+        root_id = lineage_root_id(task)
+        if state == "done":
+            if task.id == root_id and self.incomplete_lineage_children(root_id):
+                raise RuntimeError("parent task cannot be done while child tasks are incomplete")
+            task.metadata["_own_completed"] = True
         task.state = state
         if error:
             task.last_error = error
@@ -368,6 +565,8 @@ class TaskStore:
         if summary:
             task.metadata["_summary"] = summary
         self._persist_task(task, state=state)
+        if state in {"done", "cancelled"}:
+            self.reconcile_lineage(root_id)
 
     def schedule_rate_limit_retry(
         self,
@@ -434,6 +633,7 @@ class TaskStore:
                 (run_id, task_id, task.attempts, "running", now, now, session_id),
             )
             self.conn.execute("COMMIT")
+            self._write_run_journal(run_id)
             return run_id
         except Exception:
             if self.conn.in_transaction:
@@ -445,16 +645,22 @@ class TaskStore:
             return
         keys = ",".join(f"{k}=?" for k in fields)
         self.conn.execute(f"UPDATE runs SET {keys} WHERE run_id=?", (*fields.values(), run_id))
+        self._write_run_journal(run_id)
         row = self.conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
         if not row:
             return
         task = self.get(row["task_id"])
         if not task:
             return
-        for run in task.metadata.setdefault("_runs", []):
+        runs = task.metadata.setdefault("_runs", [])
+        for run in runs:
             if run.get("run_id") == run_id:
                 run.update(dict(row))
                 break
+        else:
+            # The run entry may be missing when a worker edit wiped the RESULTS
+            # metadata; re-append it so the ledger self-heals on this write.
+            runs.append(dict(row))
         self._persist_task(task)
 
     def finish_run(self, run_id: str, status: str, *, summary: str = "", error: str = "") -> None:

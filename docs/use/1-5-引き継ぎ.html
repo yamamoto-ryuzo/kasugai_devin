@@ -1,21 +1,18 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>1-5 停止後の再開 — KASUGAI Devin</title><link rel="stylesheet" href="../style.css"><script src="../nav.js" defer></script></head>
-<body><div class="doc-shell"><aside id="doc-nav"></aside><main class="page">
-  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>使い方</span></div>
-  <header class="article-head"><div class="eyebrow">USER GUIDE / 05</div><h1>停止後の再開</h1><p>コンテキストを無理に延命しません。必要な状態だけ MD に残し、新しいメイン AI セッションに引き継ぎます。</p></header>
+<body><div class="doc-shell"><aside id="doc-nav" aria-label="ドキュメントナビゲーション"></aside><main class="page">
+  <div class="breadcrumbs"><a href="../index.html">概要</a><span>/</span><span>USER GUIDE</span></div>
+  <header class="article-head"><div class="eyebrow">USER GUIDE / 05</div><h1>停止後の再開</h1><p>コンテキストを無理に延命せず、handoff と RESULTS から再開します。</p></header>
   <article class="article-body">
-    <h2>引き継ぎファイル</h2>
-<p>既定では `C:\devin\.devin\task-queue\ORCHESTRATION_STATE.md` が再開手順、各repoの `.devin/RESULTS.md` が課題・状態・run履歴の唯一の正本です。queue.sqlite3 は作成しません。引継ぎMDはRESULTSから生成できる要約です。</p>
-    <h2>コンテキストをクリアする前</h2>
-    <pre>python -m task_queue heartbeat --run-id R-...
-python -m task_queue handoff --reason "context-refresh"</pre>
-    <p>長い作業ログをまとめ、現在の課題 ID・完了済み作業・未完了手順・実施テスト・次に行うコマンドを対象 repo の RESULTS に記録します。</p>
-    <h2>新セッション開始</h2>
-    <ol><li>handoff MD を読み、対象リポジトリ、実行中/次の課題、判断待ちを把握。</li><li><code>watch</code> で heartbeat timeout を確認。</li><li>前セッションが終了していることを確認し、`git status` で途中変更を確認。</li><li>変更が残る場合は重ねて編集せず、差分を確認して blocked/ready を判断。</li><li>課題解決スキルを使って再開し、短い間隔で heartbeat を更新。</li></ol>
-    <h2>watchdog の回復</h2>
-    <p>既定20分以上 heartbeat が無い run を stalled にします。作業ツリーが clean なら ready に戻します。未コミット変更があれば自動再実行せず blocked にして通知します。watchdog は Devin やユーザーアプリを kill しません。</p>
+    <h2>通常の引き継ぎ</h2>
+    <pre>python -m task_queue handoff --reason context-rotation</pre>
+    <p>自動親ローテーションは削除済みです。課題境界で run を閉じ、handoff を保存して新しい親セッションで再開します。</p>
+    <h2>watchdog</h2>
     <pre>python -m task_queue watch
-python -m task_queue status</pre>
-    <p><a href="1-6-GUIとACP.html">次へ: GUI / EXE / ACP →</a></p>
+python -m task_queue watch-loop --interval 60</pre>
+    <p>heartbeat timeout の run を ready/blocked に戻すだけで、process kill や task 起動はしません。</p>
+    <h2>課題途中で止める場合</h2>
+    <pre>python -m task_queue finish-run R-... --status interrupted --retry --error "parent context rotation"</pre>
+    <p>running のまま停止せず、途中経過を RESULTS/run に残してください。</p>
   </article>
 </main></div></body></html>

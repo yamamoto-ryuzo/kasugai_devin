@@ -3,14 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .models import Task, priority_rank, utcnow
+from .models import Task, lineage_root_id, priority_rank, utcnow
 from .scheduler import eligible_tasks, queue_summary
 from .store import TaskStore
 
 
 def _task_line(t: Task) -> str:
-    bits = [t.id, f"origin={t.origin}", f"severity={t.severity}", f"state={t.state}", f"repo={t.repo}"]
-    return f"- `{t.id}` {t.title} ({', '.join(bits[1:])})"
+    bits = [f"origin={t.origin}", f"severity={t.severity}", f"state={t.state}", f"repo={t.repo}"]
+    root_id = lineage_root_id(t)
+    if root_id != t.id:
+        bits.append(f"root={root_id}")
+    return f"- `{t.id}` {t.title} ({', '.join(bits)})"
 
 
 def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
@@ -47,10 +50,10 @@ def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
         "## 新しいメイン AI への最初の指示",
         "",
         "1. このファイルと、対象リポジトリの `AGENTS.md` / `.devin/RESULTS.md` / `.devin/RESULTS.archive.md` を読む。",
-        "2. 既存スキル `run-next-task` を使い、下記『次に実行すべき課題』の先頭だけを処理する。",
-        "3. RESULTS を直接更新し、CLIで状態を再読込する。GitHub 対応課題は完了後 `report-github-result` で結果だけを報告する。",
+        "2. 既存スキル `run-next-task` を使い、下記『次に実行すべき課題』の先頭だけを処理する。親セッションは queue 管理に専念し、調査/実装/検証は `claim-next --parent-task-id <root> --launch-worker` で起動する1課題専用 worker session へ分離する。",
+        "3. RESULTS を直接更新し、CLIで状態を再読込する。GitHub 対応課題は完了後 `report-github-result` で詳細な結果報告と Issue close を行う。完了課題は `.devin/RESULTS.archive.md` へ表形式で簡素化して記録し、RESULTS.md は未完了中心に保つ。",
         "4. 人の判断が必要な場合は課題を `needs_user` にし、通知して次の課題へ進める。",
-        "5. 長い作業ログはここへ貼らず、ログファイルパスだけを残す。",
+        "5. 長い作業ログはここへ貼らず、ログファイルパスだけを残す。親コンテキストが肥大したら課題境界で run を閉じ、`python -m task_queue handoff --reason context-rotation` を実行して新しい親セッションへ手動再開する。",
         "",
         "## キュー概要",
         "",
@@ -71,13 +74,16 @@ def build_handoff(store: TaskStore, *, reason: str = "manual") -> str:
         for i, t in enumerate(ready, 1):
             lines.append(f"{i}. `{t.id}` {t.title}")
             lines.append(f"   - repo: `{t.repo}` / origin: {t.origin} / severity: {t.severity} / mode: {t.execution_mode}")
+            root_id = lineage_root_id(t)
+            if root_id != t.id:
+                lines.append(f"   - 親課題 scope: `{root_id}` (`claim-next --parent-task-id {root_id}`)")
             if t.description:
                 lines.append(f"   - 概要: {t.description[:400].replace(chr(10), ' / ')}")
             if t.verification:
                 lines.append(f"   - 検証: {t.verification[:300]}")
     else:
         lines.append("- 実行可能な課題はありません")
-    lines += ["", "## 自動再開待ち"]
+    lines += ["", "## rate-limit 再開待ち"]
     if scheduled_retries:
         for task in scheduled_retries:
             retry = task.metadata.get("_rate_limit_retry") or {}

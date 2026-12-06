@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from task_queue.devin_hooks import install_hooks, install_user_hooks
+from task_queue.worker_control import task_worker_control_line
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,11 +63,13 @@ class DevinHookTest(unittest.TestCase):
     def results_text(self) -> str:
         return (self.repo / ".devin" / "RESULTS.md").read_text(encoding="utf-8")
 
+
     def test_user_prompt_is_registered_as_running_in_results(self):
         result = self.prompt("実行中状態を直して", prompt_id="prompt-running")
         data = result["kasugaiDevin"]
         self.assertEqual(data["status"], "running")
         self.assertIn("finish-run", result["hookSpecificOutput"]["additionalContext"])
+        self.assertIn(f"--parent-task-id {data['task_id']}", result["hookSpecificOutput"]["additionalContext"])
 
         text = self.results_text()
         self.assertIn("実行中状態を直して", text)
@@ -136,6 +139,69 @@ class DevinHookTest(unittest.TestCase):
         self.assertEqual(text.count("- [ ] [origin:user]"), 2)
         self.assertIn("prompt_id=prompt-queued-follow-up", text)
         self.assertIn("待機課題への追加情報", text)
+
+
+    def cli(self, *args):
+        return json.loads(subprocess.check_output(
+            [sys.executable, "-m", "task_queue", "--config", str(self.config), *args],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+        ))
+
+    def test_task_worker_control_prompt_binds_session_without_creating_a_user_task(self):
+        self.cli("add", "専用ワーカー課題", "--repo", str(self.repo), "--description", "one task one session")
+        claim = self.cli("claim-next")
+        task_id = claim["task"]["id"]
+        run_id = claim["run_id"]
+
+        result = self.prompt(
+            task_worker_control_line(task_id, run_id) + "\n\n# dedicated worker",
+            session="worker-session",
+            prompt_id="worker-initial-prompt",
+        )
+
+        self.assertEqual(result, {})
+        status = self.cli("status")
+        self.assertEqual(len(status["active_runs"]), 1)
+        self.assertEqual(status["active_runs"][0]["run_id"], run_id)
+        self.assertEqual(status["active_runs"][0]["session_id"], "worker-session")
+        self.assertEqual(status["summary"]["ready"], 0)
+        text = self.results_text()
+        self.assertEqual(text.count("専用ワーカー課題"), 1)
+        self.assertIn('"task_worker":true', text)
+        audit = self.root / "state" / "task-worker-events.jsonl"
+        self.assertTrue(audit.exists())
+        row = json.loads(audit.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(row["status"], "bound")
+        self.assertEqual(row["run_id"], run_id)
+
+    def test_task_worker_needs_user_reply_can_resume_in_same_dedicated_session(self):
+        self.cli("add", "確認が必要なワーカー課題", "--repo", str(self.repo), "--description", "resume flow")
+        claim = self.cli("claim-next")
+        task_id = claim["task"]["id"]
+        run_id = claim["run_id"]
+        self.prompt(
+            task_worker_control_line(task_id, run_id) + "\n\n# dedicated worker",
+            session="worker-session",
+            prompt_id="worker-initial",
+        )
+        self.cli("finish-run", run_id, "--status", "needs_user", "--note", "どちらを選びますか")
+
+        reply = self.prompt("B を選んでつづけて", session="worker-session", prompt_id="worker-reply")
+        self.assertEqual(reply["kasugaiDevin"]["status"], "queued-attached")
+        self.assertIn("resume-task", reply["hookSpecificOutput"]["additionalContext"])
+
+        resumed = self.cli("resume-task", task_id)
+        self.assertEqual(resumed["status"], "resumed")
+        self.assertEqual(resumed["task"]["id"], task_id)
+        self.assertNotEqual(resumed["run_id"], run_id)
+        status = self.cli("status")
+        self.assertEqual(status["active_runs"][0]["run_id"], resumed["run_id"])
+        self.assertEqual(status["active_runs"][0]["session_id"], "worker-session")
+        prompt = Path(resumed["prompt"]).read_text(encoding="utf-8")
+        self.assertIn("B を選んでつづけて", prompt)
+        self.assertIn(resumed["run_id"], prompt.splitlines()[0])
 
     def test_same_titled_prompts_do_not_share_a_results_block(self):
         first = self.prompt("続けて", prompt_id="prompt-repeat-1")
